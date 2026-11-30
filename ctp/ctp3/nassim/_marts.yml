@@ -1,0 +1,57 @@
+version: 2
+
+models:
+  - name: fct_orders
+    description: "One row per order with gross, refunded and net revenue. Source of the Sales dashboard and the Finance report."
+    meta:
+      owner: "Sara Martin (Head of Sales)"
+      domain: sales
+      tier: gold
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: net_revenue_eur
+        description: "{{ doc('net_revenue') }}"
+      # TODO: document the other columns
+      - name: customer_id
+        description: "Identifier of the customer who placed the order."
+      - name: order_date
+        description: "Date the order was placed."
+      - name: gross_revenue_eur
+        description: "Order revenue before refunds, in euros."
+      - name: refunded_revenue_eur
+        description: "Revenue refunded for the order, in euros."
+
+  - name: dim_customers
+    description: "One row per customer, with customer profile and contact details."
+    # TODO: meta owner / steward / domain / tier, column docs, PII tags
+
+    meta:
+      owner: "Customer Operations"
+      steward: "Data Governance"
+      domain: sales
+      tier: gold
+    columns:
+      - name: customer_id
+        description: "Unique identifier for the customer."
+        data_tests: [unique, not_null]
+      - name: first_name
+        description: "Customer's first name."
+        tags: [pii]
+        meta: {classification: confidential}
+      - name: last_name
+        description: "Customer's last name."
+        tags: [pii]
+        meta: {classification: confidential}
+      - name: email
+        description: "Customer's email address."
+        tags: [pii]
+        meta: {classification: confidential}
+      - name: phone
+        description: "Customer's phone number."
+        tags: [pii]
+        meta: {classification: confidential}
+      - name: country
+        description: "Customer's country of residence."
+      - name: created_at
+        description: "Timestamp when the customer record was created."
