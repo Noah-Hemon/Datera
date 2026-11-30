@@ -1,0 +1,132 @@
+version: 2
+
+# CTP 3 - Exercise 1: document and govern the staging models.
+# For each model: description, meta (owner, steward, domain, tier); for each column: description,
+# and for personal data: tags: ['pii'] + meta: {classification: confidential|restricted}.
+
+models:
+  - name: stg_customers
+    description: "One row per customer account, cleaned from raw.customers (exact duplicate rows removed, ISO country codes, ISO dates)."
+    meta:
+      owner: "Sara Martin (Head of Sales)"
+      steward: "Karim Benali (Analytics Engineer)"
+      domain: customer
+      tier: gold
+    columns:
+      - name: customer_id
+        description: "Technical identifier of the customer account. One person may have several accounts (see duplicates)."
+        data_tests: [unique, not_null]
+      - name: email
+        description: "Login email, trimmed and lower-cased."
+        tags: ['pii']
+        meta: {classification: confidential}
+      # TODO: document first_name, last_name, phone, birth_date, city, country_code, signup_date,
+      #       has_marketing_consent, loyalty_tier  (description + pii tag/classification where needed)
+      - name: first_name
+        description: "Customer first name, trimmed and in title case."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: last_name
+        description: "Customer last name, trimmed and in title case."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: phone
+        description: "Customer phone number in international format (+33612345678). Can be empty."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: birth_date
+        description: "Customer date of birth, ISO format YYYY-MM-DD. Used for the adult-age check."
+        tags: ['pii']
+        meta: {classification: restricted}
+      - name: city
+        description: "City of the customer's postal address."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: country_code
+        description: "Country of the customer, ISO 3166-1 alpha-2 code (FR, DE, ES or BE)."
+        data_tests:
+          - accepted_values:
+              values: ['FR', 'DE', 'ES', 'BE']
+      - name: signup_date
+        description: "Date the customer account was created, ISO format YYYY-MM-DD."
+      - name: has_marketing_consent
+        description: "True if the customer agreed to receive marketing messages (GDPR consent). Marketing must only contact customers with true."
+      - name: loyalty_tier
+        description: "Loyalty programme level of the customer, lower case."
+        data_tests:
+          - accepted_values:
+              values: ['bronze', 'silver', 'gold', 'platinum']
+      # TODO: add a test: accepted_values on country_code (FR, DE, ES, BE) and on loyalty_tier
+
+  - name: stg_orders
+    # description: "TODO: one sentence a business user understands"
+    description: "One row per customer order placed on ShopFast, cleaned from raw.orders (one order = one order_id, total in euros)."
+    # TODO: meta owner / steward / domain / tier
+    meta:
+      owner: "Sara Martin (Head of Sales)"
+      steward: "Karim Benali (Analytics Engineer)"
+      domain: sales
+      tier: gold
+    columns:
+      - name: order_id
+        description: "Unique identifier of the order."
+        data_tests: [unique, not_null]
+      # TODO: document customer_id, order_date, status, channel, shipping_country, total_amount_eur
+      - name: customer_id
+        description: "Identifier of the customer who placed the order. Points to stg_customers.customer_id."
+      - name: order_date
+        description: "Date the order was placed, ISO format YYYY-MM-DD. Cannot be in the future."
+      - name: status
+        description: "Order lifecycle status: pending, shipped, delivered, cancelled or returned."
+        data_tests:
+          - accepted_values:
+              values: ['pending', 'shipped', 'delivered', 'cancelled', 'returned']
+      - name: channel
+        description: "Sales channel through which the order was placed: web, mobile_app or marketplace."
+      - name: shipping_country
+        description: "Country the order is shipped to, ISO 3166-1 alpha-2 code (FR, DE, ES or BE)."
+      - name: total_amount_eur
+        description: "Total amount of the order in EUROS with 2 decimals (not cents). Must be strictly positive."
+      # TODO: test accepted_values on status
+
+  - name: stg_order_items
+    description: "One row per product line of an order."
+    meta:
+      owner: "Sara Martin (Head of Sales)"
+      steward: "Karim Benali (Analytics Engineer)"
+      domain: sales
+      tier: silver
+  - name: stg_payments
+    description: "One row per payment event from the payment provider (captured or refunded)."
+    # TODO: what is the UNIT of amount? Document it - this is the cents incident!
+    meta:
+      owner: "Paul Girard (Head of Finance)"
+      steward: "Karim Benali (Analytics Engineer)"
+      domain: finance
+      tier: gold
+    columns:
+      - name: payment_id
+        description: "Unique identifier of the payment event."
+      - name: order_id
+        description: "Identifier of the order being paid. Points to stg_orders.order_id."
+      - name: payment_date
+        description: "Date of the payment event, ISO format YYYY-MM-DD."
+      - name: method
+        description: "Payment method used by the customer."
+      - name: amount
+        description: "Payment amount in EUROS with 2 decimals (e.g. 217.38). NOT cents. A value like 21738 is an error (cents incident)."
+      - name: currency
+        description: "Currency of the payment, ISO 4217 code. Always EUR."
+      - name: card_last4
+        description: "Last 4 digits of the payment card. Empty for non-card methods."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: status
+        description: "Payment status: captured (money received) or refunded."
+  - name: stg_products
+    description: "Product catalogue with list prices."
+    meta:
+      owner: "Sara Martin (Head of Sales)"
+      steward: "Karim Benali (Analytics Engineer)"
+      domain: product
+      tier: silver

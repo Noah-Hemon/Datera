@@ -1,0 +1,77 @@
+
+version: 2
+
+models:
+  - name: fct_orders
+    description: "One row per order with gross, refunded and net revenue. Source of the Sales dashboard and the Finance report."
+    meta:
+      owner: "Sara Martin (Head of Sales)"
+      steward: "Karim Benali (Analytics Engineer)"
+      domain: sales
+      tier: gold
+    columns:
+      - name: order_id
+        description: 'Unique identifier of the order (one row per order). {{ doc("order") }}'
+        data_tests: [unique, not_null]
+      - name: net_revenue_eur
+        description: '{{ doc("net_revenue") }}'
+      - name: customer_id
+        description: "Customer who placed the order."
+      - name: order_date
+        description: "Date of the order."
+      - name: status
+        description: "Order status."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['pending', 'shipped', 'delivered', 'cancelled', 'returned']
+      - name: channel
+        description: "Sales channel."
+      - name: shipping_country
+        description: "Delivery country."
+      - name: gross_revenue_eur
+        description: "Order total in euros, before refunds."
+      - name: refunded_eur
+        description: "Amount refunded in euros."
+
+  - name: dim_customers
+    description: "One row per customer account with order history and loyalty indicators, built from stg_customers and stg_orders."
+    meta:
+      owner: "Sara Martin (Head of Sales)"
+      steward: "Karim Benali (Analytics Engineer)"
+      domain: customer
+      tier: gold
+    columns:
+      - name: customer_id
+        description: 'Technical identifier of the customer account. {{ doc("customer") }}'
+        data_tests: [unique, not_null]
+      - name: first_name
+        description: "Customer first name, trimmed and in title case."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: last_name
+        description: "Customer last name, trimmed and in title case."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: email
+        description: "Login email, trimmed and lower-cased."
+        tags: ['pii']
+        meta: {classification: confidential}
+      - name: country_code
+        description: "Country code (FR, DE, ES, BE)."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['FR', 'DE', 'ES', 'BE']
+      - name: loyalty_tier
+        description: "Loyalty level."
+      - name: signup_date
+        description: "Date the account was created."
+      - name: has_marketing_consent
+        description: "True if the customer accepted marketing emails."
+      - name: lifetime_orders
+        description: "Number of orders placed."
+      - name: last_order_date
+        description: '{{ doc("active_customer") }}'
+      - name: lifetime_net_revenue_eur
+        description: "Total net revenue in euros."
