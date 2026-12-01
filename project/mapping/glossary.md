@@ -12,7 +12,7 @@ Owner: DPO · Steward: Noah · Status: proposed (2026-12-01)
 **Archive**: moving data out of the everyday tables into `finance_archive`, which only Finance and the auditor can read, because the law says it must be kept longer.
 Example: a 2025 order leaves `raw.orders` after 31 Dec 2028 and stays in `finance_archive.orders` until 31 Dec 2035 (10 years for accounting).
 Archiving is not keeping everything: columns the law does not need (like `card_last4`) are not copied.
-Owner: Head of Finance · Steward: Noah · Status: proposed (2026-12-01)
+Owner: Antoine (Owner & Lead) · Steward: Noah · Status: proposed (2026-12-01)
 
 **Anonymisation**: changing data so that nobody can find the person behind it anymore, even by crossing it with other data. Anonymous data is outside GDPR and can be kept without limit.
 Example: `analytics.sales_monthly_anon` keeps sales per month and country, with no customer id and at least 5 different customers in each group.
