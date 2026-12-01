@@ -103,6 +103,11 @@ def finish_run(cur, run_id: int, status: str) -> None:
     )
 
 
+def refresh_anonymous_aggregate(cur) -> None:
+    """Refresh Kevin's k-anonymous aggregate before any purge."""
+    cur.execute("SELECT analytics.refresh_sales_monthly_anon()")
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # The CLI uses "dry-run"; the database constraint uses "dry_run".
@@ -131,8 +136,10 @@ def main(argv: list[str] | None = None) -> int:
                     f"{len(rules)} rule(s) loaded from {args.rules}"
                 )
 
-                # Rule processing is not implemented yet. No data is touched,
-                # so the run row is simply closed as successful in both modes.
+                if db_mode == "execute":
+                    refresh_anonymous_aggregate(cur)
+
+                # Rule processing is not implemented yet.
                 finish_run(cur, run_id, "success")
     except psycopg2.Error as exc:
         print(f"Error: database failure, transaction rolled back: {exc}", file=sys.stderr)
