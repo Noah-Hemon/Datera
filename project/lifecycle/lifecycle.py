@@ -82,11 +82,11 @@ def create_run(cur, db_mode: str, as_of: dt.date) -> int:
     """Insert the run row (status 'running') and return its run_id."""
     cur.execute(
         """
-        INSERT INTO governance.lifecycle_run (mode, as_of_date)
-        VALUES (%s, %s)
+        INSERT INTO governance.lifecycle_run (mode, as_of_date, policy_version)
+        VALUES (%s, %s, %s)
         RETURNING run_id
         """,
-        (db_mode, as_of),
+        (db_mode, as_of, "1.0"),
     )
     return cur.fetchone()[0]
 
@@ -622,6 +622,77 @@ def process_marketing_delete(cur, run_id: int, as_of: dt.date,
     )
 
 
+def final_control(cur, run_id: int, as_of: dt.date) -> bool:
+    """Return False when a forced test failure or remaining eligible row is found."""
+    if os.environ.get("SHOPFAST_FORCE_FINAL_CHECK_FAIL") == "1":
+        log_lifecycle_action(
+            cur, run_id, "CHECK", "multiple", "CHECK", 0, 0, 0, [], 0,
+            "Forced final-control failure",
+        )
+        return False
+
+    cur.execute(
+        """
+        SELECT count(*)
+        FROM raw.orders o
+        WHERE governance.safe_date(o.order_date) IS NOT NULL
+          AND make_date(extract(year FROM governance.safe_date(o.order_date))::int + 3, 12, 31) < %s
+          AND NOT EXISTS (
+              SELECT 1 FROM governance.legal_hold h
+              WHERE h.approved_by_dpo IS NOT NULL
+                AND h.start_date <= %s
+                AND (h.end_date IS NULL OR h.end_date > %s)
+                AND (
+                    (h.scope_type = 'order' AND h.scope_value = o.order_id)
+                    OR (h.scope_type = 'customer' AND h.scope_value = o.customer_id)
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM finance_archive.orders f WHERE f.order_id = o.order_id
+          )
+        """,
+        (as_of, as_of, as_of),
+    )
+    remaining = cur.fetchone()[0]
+    log_lifecycle_action(
+        cur, run_id, "CHECK", "operational_tables",
+        "CHECK", remaining, 0, 0, [], 0,
+        None,
+    )
+    return remaining == 0
+
+
+def record_failed_run(db_mode: str, as_of: dt.date, reason: str) -> None:
+    """Record a failed run after the data transaction has rolled back."""
+    conn = connect()
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO governance.lifecycle_run
+                      (mode, as_of_date, policy_version, status, finished_at)
+                    VALUES (%s, %s, %s, 'failed', now())
+                    RETURNING run_id
+                    """,
+                    (db_mode, as_of, "1.0"),
+                )
+                run_id = cur.fetchone()[0]
+                cur.execute(
+                    """
+                    INSERT INTO governance.lifecycle_log
+                      (run_id, rule_id, table_name, action,
+                       rows_candidate, rows_affected, rows_skipped_hold,
+                       hold_ids, rows_skipped_bad_date, legal_reason)
+                    VALUES (%s, 'CHECK', 'operational_tables', 'CHECK',
+                            0, 0, 0, '{}', 0, %s)
+                    """,
+                    (run_id, reason),
+                )
+    finally:
+        conn.close()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # The CLI uses "dry-run"; the database constraint uses "dry_run".
@@ -691,8 +762,69 @@ def main(argv: list[str] | None = None) -> int:
                         db_mode == "execute", marketing_rule,
                     )
 
-                finish_run(cur, run_id, "success")
+                if db_mode == "execute":
+                    if not final_control(cur, run_id, args.as_of):
+                        raise RuntimeError("final control check failed")
+                    finish_run(cur, run_id, "success")
+                else:
+                    cur.execute(
+                        """
+                        SELECT rule_id, table_name, action, rows_candidate,
+                               rows_affected, rows_skipped_hold, hold_ids,
+                               rows_skipped_bad_date, legal_reason
+                          FROM governance.lifecycle_log
+                         WHERE run_id = %s
+                         ORDER BY log_id
+                        """,
+                        (run_id,),
+                    )
+                    preserved_logs = cur.fetchall()
+
+                    conn.rollback()
+
+                    cur.execute(
+                        """
+                        INSERT INTO governance.lifecycle_run
+                          (mode, as_of_date, policy_version, status)
+                        VALUES ('dry_run', %s, '1.0', 'running')
+                        RETURNING run_id
+                        """,
+                        (args.as_of,),
+                    )
+                    dry_run_id = cur.fetchone()[0]
+                    for log in preserved_logs:
+                        cur.execute(
+                            """
+                            INSERT INTO governance.lifecycle_log
+                              (run_id, rule_id, table_name, action,
+                               rows_candidate, rows_affected, rows_skipped_hold,
+                               hold_ids, rows_skipped_bad_date, legal_reason)
+                            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                            """,
+                            (dry_run_id, *log),
+                        )
+                    cur.execute(
+                        """
+                        UPDATE governance.lifecycle_run
+                           SET finished_at = now(), status = 'success'
+                         WHERE run_id = %s
+                        """,
+                        (dry_run_id,),
+                    )
+    except RuntimeError as exc:
+        conn.rollback()
+        try:
+            record_failed_run(db_mode, args.as_of, str(exc))
+        except psycopg2.Error:
+            pass
+        print(f"Error: {exc}; transaction rolled back", file=sys.stderr)
+        return 1
     except psycopg2.Error as exc:
+        conn.rollback()
+        try:
+            record_failed_run(db_mode, args.as_of, str(exc))
+        except psycopg2.Error:
+            pass
         print(f"Error: database failure, transaction rolled back: {exc}", file=sys.stderr)
         return 1
     finally:
