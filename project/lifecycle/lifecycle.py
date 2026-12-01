@@ -222,6 +222,82 @@ def process_card_last4(cur, run_id: int, as_of: dt.date,
     )
 
 
+def order_hold_ids(cur, order_id: str, customer_id: str | None,
+                   as_of: dt.date) -> list[str]:
+    hold_ids: set[str] = set(active_hold_ids(cur, "order", order_id, as_of))
+    if customer_id:
+        hold_ids.update(active_hold_ids(cur, "customer", str(customer_id), as_of))
+    return sorted(hold_ids)
+
+
+def process_orders_archive(cur, run_id: int, as_of: dt.date,
+                           execute: bool, rule) -> None:
+    """Archive orders after 3 years following the end of their fiscal year."""
+    cur.execute(
+        """
+        SELECT order_id, customer_id, governance.safe_date(order_date)
+          FROM raw.orders
+        """
+    )
+
+    candidate = affected = held = bad_dates = 0
+    all_hold_ids: set[str] = set()
+
+    for order_id, customer_id, order_date in cur.fetchall():
+        if order_date is None:
+            bad_dates += 1
+            continue
+
+        fiscal_end_plus_3 = dt.date(order_date.year + 3, 12, 31)
+        if fiscal_end_plus_3 >= as_of:
+            continue
+
+        candidate += 1
+        hold_ids = order_hold_ids(cur, str(order_id), customer_id, as_of)
+        if hold_ids:
+            held += 1
+            all_hold_ids.update(hold_ids)
+            continue
+
+        if execute:
+            cur.execute(
+                """
+                INSERT INTO finance_archive.orders
+                  (run_id, order_id, customer_id, order_date, status, channel,
+                   shipping_country, total_amount_eur, retain_until)
+                SELECT %s, o.order_id, o.customer_id, o.order_date, o.status, o.channel,
+                       o.shipping_country, o.total_amount_eur,
+                       make_date(extract(year FROM governance.safe_date(o.order_date))::int + 10, 12, 31)
+                  FROM raw.orders o
+                 WHERE o.order_id = %s
+                   AND NOT EXISTS (
+                       SELECT 1 FROM finance_archive.orders f
+                        WHERE f.order_id = o.order_id
+                   )
+                """,
+                (run_id, order_id),
+            )
+            affected += cur.rowcount
+        else:
+            cur.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM finance_archive.orders
+                     WHERE order_id = %s
+                )
+                """,
+                (order_id,),
+            )
+            if not cur.fetchone()[0]:
+                affected += 1
+
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id, rule.table, "ARCHIVE",
+        candidate, affected, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # The CLI uses "dry-run"; the database constraint uses "dry_run".
@@ -257,6 +333,11 @@ def main(argv: list[str] | None = None) -> int:
                 if card_rule is not None:
                     process_card_last4(cur, run_id, args.as_of,
                                        db_mode == "execute", card_rule)
+
+                order_rule = next((r for r in rules if r.rule_id == "R02_orders_archive"), None)
+                if order_rule is not None:
+                    process_orders_archive(cur, run_id, args.as_of,
+                                           db_mode == "execute", order_rule)
 
                 finish_run(cur, run_id, "success")
     except psycopg2.Error as exc:
