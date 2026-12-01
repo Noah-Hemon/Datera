@@ -1,0 +1,103 @@
+# ShopFast retention rules — read by project/lifecycle/lifecycle.py
+# Format: project/CONTRACT.md (b) · Values: project/policy/retention_schedule.md (version 1.0)
+#
+# Owner & Lead fields: rule_id, category, period, starts, action, legal_basis, owner
+# Steward fields (to add): table, key, clock, customer_link, columns, archive_to
+
+- rule_id: R01_customer_inactive
+  category: customer_account
+  period: "3 years"
+  starts: event
+  action: delete
+  legal_basis: "Customer relationship + 3 years after last activity (CNIL customer management standard)"
+  owner: Antoine (Owner & Lead)
+  table: raw.customers
+  key: customer_id
+  clock: last_activity
+  customer_link: customer_id
+  columns: []
+  archive_to: null
+
+- rule_id: R02_orders_archive
+  category: orders_invoices
+  period: "3 years"
+  starts: end_of_fiscal_year
+  action: archive
+  legal_basis: "Accounting records kept 10 years (Code de commerce L123-22); active use 3 years"
+  owner: Antoine (Owner & Lead)
+  table: raw.orders
+  key: order_id
+  clock: order_date
+  customer_link: customer_id
+  columns: []
+  archive_to: finance_archive.orders
+
+- rule_id: R03_card_last4
+  category: payment_card
+  period: "13 months"
+  starts: event
+  action: anonymise
+  legal_basis: "End of the chargeback window; not needed for accounting"
+  owner: Antoine (Owner & Lead)
+  table: raw.payments
+  key: payment_id
+  clock: payment_date
+  customer_link: via raw.orders
+  columns: [card_last4]
+  archive_to: null
+
+- rule_id: R04_order_items_archive
+  category: orders_invoices
+  period: "3 years"
+  starts: end_of_fiscal_year
+  action: archive
+  legal_basis: "Accounting records kept 10 years (Code de commerce L123-22); active use 3 years"
+  owner: Antoine (Owner & Lead)
+  table: raw.order_items
+  key: order_item_id
+  clock: raw.orders.order_date
+  customer_link: via raw.orders
+  columns: []
+  archive_to: finance_archive.order_items
+
+- rule_id: R05_payments_archive
+  category: orders_invoices
+  period: "3 years"
+  starts: end_of_fiscal_year
+  action: archive
+  legal_basis: "Accounting records kept 10 years (Code de commerce L123-22); active use 3 years"
+  owner: Antoine (Owner & Lead)
+  table: raw.payments
+  key: payment_id
+  clock: raw.orders.order_date
+  customer_link: via raw.orders
+  columns: []
+  archive_to: finance_archive.payments
+
+- rule_id: R06_support_ticket
+  category: support_ticket
+  period: "3 years"
+  starts: event
+  action: delete
+  legal_basis: "After-sales service and defence in a customer dispute"
+  owner: Antoine (Owner & Lead)
+  table: raw.support_tickets
+  key: ticket_id
+  clock: created_at
+  customer_link: customer_id
+  columns: []
+  archive_to: null
+
+- rule_id: R07_marketing_list
+  category: marketing_list
+  period: "3 years"
+  starts: event
+  action: delete
+  legal_basis: "Consent (GDPR art. 6(1)(a), CPCE L34-5); CNIL: 3 years after last contact"
+  owner: Antoine (Owner & Lead)
+  table: raw.marketing_campaign_export
+  key: customer_id
+  clock: last_activity
+  customer_link: customer_id
+  columns: []
+  archive_to: null
