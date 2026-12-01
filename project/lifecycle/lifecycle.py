@@ -551,6 +551,77 @@ def process_analytics_purge(cur, run_id: int, execute: bool,
     )
 
 
+def process_support_ticket_delete(cur, run_id: int, as_of: dt.date,
+                                  execute: bool, rule) -> None:
+    """Delete eligible tickets unless their customer is under an active hold."""
+    cur.execute(
+        "SELECT ticket_id, customer_id, governance.safe_date(created_at) FROM raw.support_tickets"
+    )
+    candidate = affected = held = bad_dates = 0
+    all_hold_ids: set[str] = set()
+
+    for ticket_id, customer_id, created_at in cur.fetchall():
+        if created_at is None:
+            bad_dates += 1
+            continue
+        if add_months(created_at, 36) >= as_of:
+            continue
+
+        candidate += 1
+        hold_ids = customer_hold_ids(cur, str(customer_id), as_of) if customer_id else []
+        if hold_ids:
+            held += 1
+            all_hold_ids.update(hold_ids)
+            continue
+
+        affected += 1
+        if execute:
+            cur.execute("DELETE FROM raw.support_tickets WHERE ticket_id = %s", (ticket_id,))
+
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id, rule.table, "DELETE",
+        candidate, affected, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+
+
+def process_marketing_delete(cur, run_id: int, as_of: dt.date,
+                             execute: bool, rule) -> None:
+    """Delete inactive marketing rows; legal holds never block marketing deletion."""
+    cur.execute("SELECT DISTINCT customer_id FROM raw.marketing_campaign_export")
+
+    candidate = affected = bad_dates = 0
+    for (customer_id,) in cur.fetchall():
+        if customer_id is None:
+            continue
+
+        last_activity = customer_last_activity(cur, str(customer_id))
+        if last_activity is None:
+            bad_dates += 1
+            continue
+        if add_months(last_activity, 36) >= as_of:
+            continue
+
+        candidate += 1
+        cur.execute(
+            "SELECT count(*) FROM raw.marketing_campaign_export WHERE customer_id = %s",
+            (customer_id,),
+        )
+        count = cur.fetchone()[0]
+        affected += count
+        if execute:
+            cur.execute(
+                "DELETE FROM raw.marketing_campaign_export WHERE customer_id = %s",
+                (customer_id,),
+            )
+
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id, rule.table, "DELETE",
+        candidate, affected, 0, [], bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # The CLI uses "dry-run"; the database constraint uses "dry_run".
@@ -604,6 +675,20 @@ def main(argv: list[str] | None = None) -> int:
                     process_analytics_purge(
                         cur, run_id, db_mode == "execute",
                         customer_rule, deleted_customer_ids,
+                    )
+
+                support_rule = next((r for r in rules if r.rule_id == "R06_support_ticket"), None)
+                if support_rule is not None:
+                    process_support_ticket_delete(
+                        cur, run_id, args.as_of,
+                        db_mode == "execute", support_rule,
+                    )
+
+                marketing_rule = next((r for r in rules if r.rule_id == "R07_marketing_list"), None)
+                if marketing_rule is not None:
+                    process_marketing_delete(
+                        cur, run_id, args.as_of,
+                        db_mode == "execute", marketing_rule,
                     )
 
                 finish_run(cur, run_id, "success")
