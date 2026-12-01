@@ -15,7 +15,7 @@ Archiving is not keeping everything: columns the law does not need (like `card_l
 Owner: Head of Finance · Steward: Noah · Status: proposed (2026-12-01)
 
 **Anonymisation**: changing data so that nobody can find the person behind it anymore, even by crossing it with other data. Anonymous data is outside GDPR and can be kept without limit.
-Example: `analytics.sales_monthly_anon` keeps sales per month and country, with no customer id and at least 5 orders per group.
+Example: `analytics.sales_monthly_anon` keeps sales per month and country, with no customer id and at least 5 different customers in each group.
 Setting one column to NULL (like `card_last4` after 13 months) removes that piece of data but does not make the rest of the row anonymous.
 Owner: DPO · Steward: Noah · Status: proposed (2026-12-01)
 
