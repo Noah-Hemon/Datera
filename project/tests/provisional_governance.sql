@@ -25,5 +25,5 @@ BEGIN
   RETURN t::date;
 EXCEPTION WHEN others THEN
   RETURN NULL;
-END
+END;
 $$;
