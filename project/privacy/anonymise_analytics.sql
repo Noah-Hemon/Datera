@@ -14,14 +14,14 @@ BEGIN
      ('FR','FR'),('FRANCE','FR'),('FRA','FR'),('DE','DE'),('GERMANY','DE'),('ALLEMAGNE','DE'),('DEU','DE'),
      ('ES','ES'),('SPAIN','ES'),('ESPAGNE','ES'),('BE','BE'),('BELGIUM','BE'),('BELGIQUE','BE'),('BEL','BE')),
   base AS (
-    SELECT date_trunc('month', governance.safe_date(o.order_date))::date AS month,
-           coalesce(m.code, 'autre') AS country, o.customer_id,
-           CASE WHEN o.total_amount_eur ~ '^[0-9]+([.,][0-9]+)?$'
-                THEN replace(o.total_amount_eur, ',', '.')::numeric ELSE 0 END AS amount
+    SELECT date_trunc('month', governance.safe_date(o.order_date::text))::date AS month,
+           coalesce(m.code, 'autre') AS country, o.customer_id::text AS customer_id,
+           CASE WHEN o.total_amount_eur::text ~ '^[0-9]+([.,][0-9]+)?$'
+                THEN replace(o.total_amount_eur::text, ',', '.')::numeric ELSE 0 END AS amount
     FROM analytics.orders o
-    JOIN analytics.customers c ON c.customer_id = o.customer_id
-    LEFT JOIN cmap m ON m.raw_c = upper(trim(c.country))
-    WHERE governance.safe_date(o.order_date) IS NOT NULL),
+    JOIN analytics.customers c ON c.customer_id::text = o.customer_id::text
+    LEFT JOIN cmap m ON m.raw_c = upper(trim(c.country::text))
+    WHERE governance.safe_date(o.order_date::text) IS NOT NULL),
   g1 AS (SELECT month, country, count(DISTINCT customer_id) AS k FROM base GROUP BY 1, 2),
   l1 AS (SELECT b.month, b.customer_id, b.amount,
                 CASE WHEN g1.k >= 5 THEN b.country ELSE 'autre' END AS country
