@@ -298,6 +298,142 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
     )
 
 
+def customer_last_activity(cur, customer_id: str) -> dt.date | None:
+    cur.execute(
+        "SELECT governance.safe_date(signup_date) FROM raw.customers WHERE customer_id = %s",
+        (customer_id,),
+    )
+    dates = [row[0] for row in cur.fetchall() if row[0] is not None]
+
+    cur.execute(
+        "SELECT governance.safe_date(order_date) FROM raw.orders WHERE customer_id = %s",
+        (customer_id,),
+    )
+    dates.extend(row[0] for row in cur.fetchall() if row[0] is not None)
+
+    cur.execute(
+        "SELECT governance.safe_date(created_at) FROM raw.support_tickets WHERE customer_id = %s",
+        (customer_id,),
+    )
+    dates.extend(row[0] for row in cur.fetchall() if row[0] is not None)
+    return max(dates) if dates else None
+
+
+def customer_hold_ids(cur, customer_id: str, as_of: dt.date) -> list[str]:
+    holds = set(active_hold_ids(cur, "customer", customer_id, as_of))
+
+    cur.execute("SELECT order_id FROM raw.orders WHERE customer_id = %s", (customer_id,))
+    for (order_id,) in cur.fetchall():
+        holds.update(active_hold_ids(cur, "order", str(order_id), as_of))
+    return sorted(holds)
+
+
+def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
+                                       execute: bool, rule) -> None:
+    """Archive invoice identity and linked orders before customer deletion."""
+    cur.execute("SELECT DISTINCT customer_id FROM raw.customers")
+
+    candidate = affected_identity = held = bad_dates = 0
+    affected_orders = 0
+    all_hold_ids: set[str] = set()
+
+    for (customer_id,) in cur.fetchall():
+        if customer_id is None:
+            continue
+
+        last_activity = customer_last_activity(cur, str(customer_id))
+        if last_activity is None:
+            bad_dates += 1
+            continue
+
+        if add_months(last_activity, 36) >= as_of:
+            continue
+
+        candidate += 1
+        hold_ids = customer_hold_ids(cur, str(customer_id), as_of)
+        if hold_ids:
+            held += 1
+            all_hold_ids.update(hold_ids)
+            continue
+
+        cur.execute("SELECT COUNT(*) FROM raw.orders WHERE customer_id = %s", (customer_id,))
+        order_count = cur.fetchone()[0]
+
+        if order_count:
+            cur.execute("SELECT order_id FROM raw.orders WHERE customer_id = %s", (customer_id,))
+            order_ids = [row[0] for row in cur.fetchall()]
+
+            for order_id in order_ids:
+                cur.execute(
+                    "SELECT EXISTS (SELECT 1 FROM finance_archive.orders WHERE order_id = %s)",
+                    (order_id,),
+                )
+                already_archived = cur.fetchone()[0]
+
+                if already_archived:
+                    continue
+
+                affected_orders += 1
+                if execute:
+                    cur.execute(
+                        """
+                        INSERT INTO finance_archive.orders
+                          (run_id, order_id, customer_id, order_date, status, channel,
+                           shipping_country, total_amount_eur, retain_until)
+                        SELECT %s, o.order_id, o.customer_id, o.order_date, o.status, o.channel,
+                               o.shipping_country, o.total_amount_eur,
+                               make_date(extract(year FROM governance.safe_date(o.order_date))::int + 10, 12, 31)
+                        FROM raw.orders o
+                        WHERE o.order_id = %s
+                          AND governance.safe_date(o.order_date) IS NOT NULL
+                          AND NOT EXISTS (
+                              SELECT 1 FROM finance_archive.orders f
+                               WHERE f.order_id = o.order_id
+                          )
+                        """,
+                        (run_id, order_id),
+                    )
+
+            affected_identity += 1
+            if execute:
+                cur.execute(
+                    """
+                    INSERT INTO finance_archive.invoice_customers
+                      (run_id, customer_id, first_name, last_name, billing_address,
+                       postal_code, city, country, retain_until)
+                    SELECT %s, c.customer_id, c.first_name, c.last_name, c.address,
+                           c.postal_code, c.city, c.country,
+                           (SELECT max(f.retain_until) FROM finance_archive.orders f
+                             WHERE f.customer_id = c.customer_id)
+                    FROM (
+                        SELECT DISTINCT ON (customer_id) *
+                        FROM raw.customers
+                        WHERE customer_id = %s
+                        ORDER BY customer_id
+                    ) c
+                    WHERE c.customer_id = %s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM finance_archive.invoice_customers f
+                           WHERE f.customer_id = c.customer_id
+                      )
+                    """,
+                    (run_id, customer_id, customer_id),
+                )
+
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id,
+        "finance_archive.invoice_customers", "ARCHIVE",
+        candidate, affected_identity, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id,
+        "finance_archive.orders", "ARCHIVE",
+        candidate, affected_orders, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # The CLI uses "dry-run"; the database constraint uses "dry_run".
@@ -338,6 +474,11 @@ def main(argv: list[str] | None = None) -> int:
                 if order_rule is not None:
                     process_orders_archive(cur, run_id, args.as_of,
                                            db_mode == "execute", order_rule)
+
+                customer_rule = next((r for r in rules if r.rule_id == "R01_customer_inactive"), None)
+                if customer_rule is not None:
+                    process_customer_predelete_archive(cur, run_id, args.as_of,
+                                                       db_mode == "execute", customer_rule)
 
                 finish_run(cur, run_id, "success")
     except psycopg2.Error as exc:
