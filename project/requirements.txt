@@ -1,0 +1,3 @@
+   -r ../shopfast-kit/requirements.txt
+   pyyaml
+   pytest
