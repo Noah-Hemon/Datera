@@ -336,6 +336,7 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
     candidate = affected_identity = held = bad_dates = 0
     affected_orders = 0
     all_hold_ids: set[str] = set()
+    deleted_customer_ids: set[str] = set()
 
     for (customer_id,) in cur.fetchall():
         if customer_id is None:
@@ -435,12 +436,13 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
 
 
 def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
-                                execute: bool, rule) -> None:
+                                execute: bool, rule) -> set[str]:
     """Delete inactive raw customer data; children before the customer."""
     cur.execute("SELECT DISTINCT customer_id FROM raw.customers")
 
     candidate = affected = held = bad_dates = 0
     all_hold_ids: set[str] = set()
+    deleted_customer_ids: set[str] = set()
 
     for (customer_id,) in cur.fetchall():
         if customer_id is None:
@@ -462,6 +464,7 @@ def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
             continue
 
         affected += 1
+        deleted_customer_ids.add(str(customer_id))
         if execute:
             cur.execute(
                 "SELECT order_id FROM raw.orders WHERE customer_id = %s",
@@ -500,6 +503,50 @@ def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
     log_lifecycle_action(
         cur, run_id, rule.rule_id, "raw.customers", "DELETE",
         candidate, affected, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+    return deleted_customer_ids
+
+
+def process_analytics_purge(cur, run_id: int, execute: bool,
+                           rule, customer_ids: set[str]) -> None:
+    """Delete analytics rows for the exact customer IDs removed from raw."""
+    affected_orders = affected_customers = 0
+    customer_ids = set(customer_ids)
+
+    if execute and customer_ids:
+        cur.execute(
+            "DELETE FROM analytics.orders WHERE customer_id::text = ANY(%s)",
+            (list(customer_ids),),
+        )
+        affected_orders = cur.rowcount
+
+        cur.execute(
+            "DELETE FROM analytics.customers WHERE customer_id::text = ANY(%s)",
+            (list(customer_ids),),
+        )
+        affected_customers = cur.rowcount
+    elif not execute:
+        cur.execute(
+            "SELECT count(*) FROM analytics.orders WHERE customer_id::text = ANY(%s)",
+            (list(customer_ids),),
+        )
+        affected_orders = cur.fetchone()[0]
+
+        cur.execute(
+            "SELECT count(*) FROM analytics.customers WHERE customer_id::text = ANY(%s)",
+            (list(customer_ids),),
+        )
+        affected_customers = cur.fetchone()[0]
+
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id, "analytics.orders", "DELETE",
+        len(customer_ids), affected_orders, 0, [], 0,
+        rule.extra.get("legal_basis"),
+    )
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id, "analytics.customers", "DELETE",
+        len(customer_ids), affected_customers, 0, [], 0,
         rule.extra.get("legal_basis"),
     )
 
@@ -546,11 +593,18 @@ def main(argv: list[str] | None = None) -> int:
                                            db_mode == "execute", order_rule)
 
                 customer_rule = next((r for r in rules if r.rule_id == "R01_customer_inactive"), None)
+                deleted_customer_ids: set[str] = set()
                 if customer_rule is not None:
                     process_customer_predelete_archive(cur, run_id, args.as_of,
                                                        db_mode == "execute", customer_rule)
-                    process_customer_raw_delete(cur, run_id, args.as_of,
-                                                db_mode == "execute", customer_rule)
+                    deleted_customer_ids = process_customer_raw_delete(
+                        cur, run_id, args.as_of,
+                        db_mode == "execute", customer_rule,
+                    )
+                    process_analytics_purge(
+                        cur, run_id, db_mode == "execute",
+                        customer_rule, deleted_customer_ids,
+                    )
 
                 finish_run(cur, run_id, "success")
     except psycopg2.Error as exc:
