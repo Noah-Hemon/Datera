@@ -34,6 +34,9 @@ _PERIOD_RE = re.compile(r"^\s*(\d+)\s*(day|month|year)s?\s*$", re.IGNORECASE)
 # rules file.
 _IDENTIFIER_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 _TABLE_RE = re.compile(r"^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$")
+_CLOCK_RE = re.compile(
+    r"^(?:[a-z_][a-z0-9_]*|[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*)$"
+)
 
 
 class RulesError(Exception):
@@ -126,8 +129,10 @@ def load_rules(path: Path) -> list[Rule]:
             problems.append(f"key must be a plain column name, got {key!r}")
 
         clock = str(entry["clock"]).strip()
-        if not _IDENTIFIER_RE.match(clock):
-            problems.append(f"clock must be a plain column name, got {clock!r}")
+        if not (_IDENTIFIER_RE.match(clock) or _CLOCK_RE.match(clock)):
+            problems.append(
+                f"clock must be a plain column name, last_activity, or a schema.table.column name, got {clock!r}"
+            )
 
         period_value, period_unit = 0, ""
         try:
