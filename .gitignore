@@ -1,1 +1,6 @@
+# Environnements Python et caches (se recréent avec pip install -r requirements.txt)
+.venv/
+__pycache__/
+.pytest_cache/
+
 PLAN_T9.md
