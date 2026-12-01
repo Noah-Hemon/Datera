@@ -252,6 +252,13 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
         if fiscal_end_plus_3 >= as_of:
             continue
 
+        cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM finance_archive.orders WHERE order_id = %s)",
+            (order_id,),
+        )
+        if cur.fetchone()[0]:
+            continue
+
         candidate += 1
         hold_ids = order_hold_ids(cur, str(order_id), customer_id, as_of)
         if hold_ids:
