@@ -1,0 +1,3 @@
+Checked 20 findings per entity in pii_findings.csv (random sample): DATE_TIME 4/20 = 20% (601 findings), PERSON 20/20 = 100% (188 findings).
+DATE_TIME errors are order numbers and phone/IBAN fragments in message; the real hits are birth dates in agent_notes. The score threshold cannot separate them, because the sampled hits all scored 0.85.
+Fix (TODO 4): DATE_TIME kept only on agent_notes (62 findings), LOCATION dropped, and CREDIT_CARD/EMAIL/IBAN/PERSON/PHONE kept on message; the Anonymizer then wrote support_tickets_redacted.csv, where order numbers are preserved and PII is replaced by tags.
