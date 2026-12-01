@@ -434,6 +434,76 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
     )
 
 
+def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
+                                execute: bool, rule) -> None:
+    """Delete inactive raw customer data; children before the customer."""
+    cur.execute("SELECT DISTINCT customer_id FROM raw.customers")
+
+    candidate = affected = held = bad_dates = 0
+    all_hold_ids: set[str] = set()
+
+    for (customer_id,) in cur.fetchall():
+        if customer_id is None:
+            continue
+
+        last_activity = customer_last_activity(cur, str(customer_id))
+        if last_activity is None:
+            bad_dates += 1
+            continue
+
+        if add_months(last_activity, 36) >= as_of:
+            continue
+
+        candidate += 1
+        hold_ids = customer_hold_ids(cur, str(customer_id), as_of)
+        if hold_ids:
+            held += 1
+            all_hold_ids.update(hold_ids)
+            continue
+
+        affected += 1
+        if execute:
+            cur.execute(
+                "SELECT order_id FROM raw.orders WHERE customer_id = %s",
+                (customer_id,),
+            )
+            order_ids = [row[0] for row in cur.fetchall()]
+
+            cur.execute(
+                "DELETE FROM raw.support_tickets WHERE customer_id = %s",
+                (customer_id,),
+            )
+            cur.execute(
+                "DELETE FROM raw.marketing_campaign_export WHERE customer_id = %s",
+                (customer_id,),
+            )
+
+            if order_ids:
+                cur.execute(
+                    "DELETE FROM raw.payments WHERE order_id = ANY(%s)",
+                    (order_ids,),
+                )
+                cur.execute(
+                    "DELETE FROM raw.order_items WHERE order_id = ANY(%s)",
+                    (order_ids,),
+                )
+                cur.execute(
+                    "DELETE FROM raw.orders WHERE order_id = ANY(%s)",
+                    (order_ids,),
+                )
+
+            cur.execute(
+                "DELETE FROM raw.customers WHERE customer_id = %s",
+                (customer_id,),
+            )
+
+    log_lifecycle_action(
+        cur, run_id, rule.rule_id, "raw.customers", "DELETE",
+        candidate, affected, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     # The CLI uses "dry-run"; the database constraint uses "dry_run".
@@ -479,6 +549,8 @@ def main(argv: list[str] | None = None) -> int:
                 if customer_rule is not None:
                     process_customer_predelete_archive(cur, run_id, args.as_of,
                                                        db_mode == "execute", customer_rule)
+                    process_customer_raw_delete(cur, run_id, args.as_of,
+                                                db_mode == "execute", customer_rule)
 
                 finish_run(cur, run_id, "success")
     except psycopg2.Error as exc:
