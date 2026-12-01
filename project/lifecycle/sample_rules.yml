@@ -1,0 +1,39 @@
+# PROVISIONAL rules used only while the team rules file is not merged yet.
+# Do not treat these values as policy: periods, owners and key columns are
+# placeholders. This file is deleted once the real retention_rules.yml is in.
+
+- rule_id: R01_customer_inactive
+  category: customer_account
+  table: raw.customers
+  key: customer_id
+  clock: last_activity          # max(signup_date, last order, last ticket)
+  period: 3 years
+  action: delete
+  owner: Sara Martin (Sales)
+
+- rule_id: R02_card_last4
+  category: payment_card
+  table: raw.payments
+  key: payment_id            
+  clock: payment_date
+  period: 13 months
+  action: anonymise
+  owner: TBD (provisional)
+
+- rule_id: R03_orders_archive
+  category: orders_invoices
+  table: raw.orders
+  key: order_id
+  clock: order_date
+  period: 3 years
+  action: archive
+  owner: TBD (provisional)
+
+- rule_id: R04_support_tickets
+  category: support_ticket
+  table: raw.support_tickets
+  key: ticket_id                
+  clock: created_at
+  period: 3 years
+  action: delete
+  owner: TBD (provisional)
