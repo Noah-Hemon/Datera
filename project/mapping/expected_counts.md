@@ -1,6 +1,6 @@
 # Expected counts
 
-What the lifecycle job should find in the ShopFast data at the 3 dates of the demo. The dry-run of the job should give the same numbers. No legal hold is taken into account here.
+What the lifecycle job should find in the ShopFast data at three dates: today (2026-12-01), +2 years and +3 years. The dry-run of the job should give the same numbers. No legal hold is taken into account here.
 
 How we count:
 - last activity of a customer = latest of signup date, last order and last ticket
@@ -26,7 +26,7 @@ What it shows:
 
 ## How we got these numbers
 
-Read-only query on the demo database (`raw` schema), signup dates read with the separator rule from `date_quality_findings.md`:
+Read-only query on the ShopFast database (`raw` schema), signup dates read with the separator rule from `date_quality_findings.md`:
 
 ```sql
 WITH as_of(d) AS (VALUES (date '2026-12-01'), (date '2028-12-01'), (date '2029-12-01')),
