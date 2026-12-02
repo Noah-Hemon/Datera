@@ -20,6 +20,11 @@ PR : #3.
 
 ## Nassim - Custodian
 
+Rôle : Custodian (pipeline, base de données, accès, planification).
+Livrables : `project/db/` : schéma de gouvernance (`legal_hold`, `lifecycle_run`, `lifecycle_log`, archive `finance_archive.*`), fonction `safe_date()`, droits d'accès (RBAC), script de legal hold de démo. `project/lifecycle/` : `lifecycle.py` (job dry-run / execute avec `--as-of`), `rules.py` (validation du YAML), `SCHEDULING.md` (cron et Planificateur Windows).
+Décisions : le job ne supprime jamais une ligne à la date illisible ou sous legal hold approuvé par le DPO, il la compte dans le log ; le dry-run annule les données mais garde la trace du run ; l'execute tourne en une seule transaction avec un contrôle final ; aucune donnée personnelle dans `lifecycle_log` ; l'archive ne contient jamais `card_last4`.
+PR : #...
+
 ## Kevin - Quality & Privacy
 
 Rôle : Quality & Privacy.
