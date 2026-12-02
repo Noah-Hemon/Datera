@@ -7,17 +7,9 @@
 - Do not run execute if the preceding dry-run is not expected or is outside the maintenance window.
 - The `--as-of` value must represent the simulated/current date; it is never based on a clock-change command.
 
-## Current repository paths
+## Paths
 
-This documentation uses the actual repository layout:
-
-```text
-C:\Users\Utilisateur\Documents\GitHub\Datera
-project\lifecycle\lifecycle.py
-.venv\Scripts\python.exe
-```
-
-Adapt these paths before deploying on another machine.
+Commands run from the root of the repository. In the examples below, replace `C:\path\to\Datera` with the folder where the repository is cloned, and `.venv` with the Python environment where `project/requirements.txt` is installed.
 
 ## Linux / macOS cron
 
@@ -38,7 +30,7 @@ From the repository, the equivalent schedules are:
 PowerShell can create a task that computes the current date dynamically:
 
 ```powershell
-$repo = 'C:\Users\Utilisateur\Documents\GitHub\Datera'
+$repo = 'C:\path\to\Datera'
 $python = "$repo\.venv\Scripts\python.exe"
 $script = "$repo\project\lifecycle\lifecycle.py"
 
@@ -54,7 +46,7 @@ Register-ScheduledTask `
   -Trigger $trigger
 ```
 
-The `schtasks` example in the roadmap is a fixed-date alternative:
+`schtasks` also works, but with a fixed date, so only for a test:
 
 ```powershell
 schtasks /Create /SC DAILY /ST 02:00 /TN "ShopFast lifecycle dry-run" /TR "C:\chemin\repo\.venv\Scripts\python.exe C:\chemin\repo\project\lifecycle\lifecycle.py --mode dry-run --as-of 2026-12-01"
@@ -67,7 +59,7 @@ For production, a fixed date must be replaced by a PowerShell wrapper that passe
 A monthly Task Scheduler trigger can run:
 
 ```powershell
-$repo = 'C:\Users\Utilisateur\Documents\GitHub\Datera'
+$repo = 'C:\path\to\Datera'
 $python = "$repo\.venv\Scripts\python.exe"
 $script = "$repo\project\lifecycle\lifecycle.py"
 
@@ -88,7 +80,7 @@ Register-ScheduledTask `
   -Trigger $trigger
 ```
 
-Better: use a monthly trigger instead of repeating every four weeks. In Task Scheduler, configure `Monthly`, day `1`, at `03:00`.
+`New-ScheduledTaskTrigger` has no monthly option, so this example runs every four weeks. To run exactly on the 1st of each month, open the task in the Task Scheduler window and set the trigger to `Monthly`, day `1`, at `03:00`.
 
 ## Idempotence
 

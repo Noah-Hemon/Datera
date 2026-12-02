@@ -1,4 +1,4 @@
--- Demo data for lifecycle legal holds (Nassim — Phase 7).
+-- Example legal hold for the lifecycle job (customer 10005, inactive at +3 years).
 -- Place the hold before running the lifecycle job.
 -- Lift the hold by running the lifted-hold block below.
 
@@ -23,7 +23,7 @@ SET case_reference = EXCLUDED.case_reference,
 
 COMMIT;
 
--- Lift H-001 (run this statement separately when the demo needs to end the hold):
+-- Lift H-001 (run this block separately to end the hold; the next run deletes what is expired):
 -- BEGIN;
 -- UPDATE governance.legal_hold
 -- SET end_date = DATE '2026-12-02'

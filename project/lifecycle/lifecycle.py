@@ -4,7 +4,7 @@
 Usage:
     python project/lifecycle/lifecycle.py --mode dry-run --as-of 2029-12-01
     python project/lifecycle/lifecycle.py --mode execute --as-of 2029-12-01 \
-        --rules project/lifecycle/sample_rules.yml
+        --rules project/config/retention_rules.yml
 
 The simulated "today" is always given with --as-of: the PC clock is never
 changed, which keeps every run reproducible.
@@ -104,7 +104,7 @@ def finish_run(cur, run_id: int, status: str) -> None:
 
 
 def refresh_anonymous_aggregate(cur) -> None:
-    """Refresh Kevin's k-anonymous aggregate before any purge."""
+    """Refresh the k-anonymous sales aggregate before any purge."""
     cur.execute("SELECT analytics.refresh_sales_monthly_anon()")
 
 
@@ -184,12 +184,13 @@ def add_rule_period(value: dt.date, rule) -> dt.date:
         return value + dt.timedelta(days=rule.period_value)
     if rule.period_unit == "months":
         return add_months(value, rule.period_value)
-    return dt.date(value.year + rule.period_value, value.month, min(value.day, 28))
+    # years: same day N years later (29 Feb becomes 28 Feb), never earlier
+    return add_months(value, rule.period_value * 12)
 
 
 def process_card_last4(cur, run_id: int, as_of: dt.date,
                        execute: bool, rule) -> None:
-    """Anonymise card_last4 for payments older than 13 months."""
+    """Anonymise card_last4 for payments older than the rule period (13 months)."""
     cur.execute(
         """
         SELECT payment_id, governance.safe_date(payment_date)
@@ -207,7 +208,7 @@ def process_card_last4(cur, run_id: int, as_of: dt.date,
             bad_dates += 1
             continue
 
-        if add_months(payment_date, 13) >= as_of:
+        if add_rule_period(payment_date, rule) >= as_of:
             continue
 
         candidate += 1
@@ -241,21 +242,36 @@ def order_hold_ids(cur, order_id: str, customer_id: str | None,
 
 def process_orders_archive(cur, run_id: int, as_of: dt.date,
                            execute: bool, rule) -> None:
-    """Archive orders after 3 years following the end of their fiscal year."""
+    """Archive orders after 3 years following the end of their fiscal year.
+
+    Orders are counted by order_id (some ids are duplicated in raw). The R04 and
+    R05 log lines count order lines and payments, not orders.
+    """
     cur.execute(
         """
-        SELECT order_id, customer_id, governance.safe_date(order_date)
+        SELECT DISTINCT ON (order_id) order_id, customer_id, governance.safe_date(order_date)
           FROM raw.orders
+         ORDER BY order_id
         """
     )
 
     candidate = affected = held = bad_dates = 0
     affected_items = affected_payments = 0
+    candidate_items = candidate_payments = 0
+    held_items = held_payments = 0
+    bad_items = bad_payments = 0
     all_hold_ids: set[str] = set()
 
     for order_id, customer_id, order_date in cur.fetchall():
+        cur.execute("SELECT count(*) FROM raw.order_items WHERE order_id = %s", (order_id,))
+        n_items = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM raw.payments WHERE order_id = %s", (order_id,))
+        n_payments = cur.fetchone()[0]
+
         if order_date is None:
             bad_dates += 1
+            bad_items += n_items
+            bad_payments += n_payments
             continue
 
         fiscal_end_plus_3 = dt.date(order_date.year + 3, 12, 31)
@@ -270,9 +286,13 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
             continue
 
         candidate += 1
+        candidate_items += n_items
+        candidate_payments += n_payments
         hold_ids = order_hold_ids(cur, str(order_id), customer_id, as_of)
         if hold_ids:
             held += 1
+            held_items += n_items
+            held_payments += n_payments
             all_hold_ids.update(hold_ids)
             continue
 
@@ -281,7 +301,7 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
                 cur, run_id, str(order_id), execute=True,
                 delete_operational=True,
             )
-            affected += orders
+            affected += 1 if orders else 0
             affected_items += items
             affected_payments += payments
         else:
@@ -308,12 +328,12 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
     )
     log_lifecycle_action(
         cur, run_id, "R04_order_items_archive", "raw.order_items", "ARCHIVE",
-        candidate, affected_items, held, sorted(all_hold_ids), bad_dates,
+        candidate_items, affected_items, held_items, sorted(all_hold_ids), bad_items,
         rule.extra.get("legal_basis"),
     )
     log_lifecycle_action(
         cur, run_id, "R05_payments_archive", "raw.payments", "ARCHIVE",
-        candidate, affected_payments, held, sorted(all_hold_ids), bad_dates,
+        candidate_payments, affected_payments, held_payments, sorted(all_hold_ids), bad_payments,
         rule.extra.get("legal_basis"),
     )
 
@@ -379,9 +399,16 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
 
         cur.execute("SELECT COUNT(*) FROM raw.orders WHERE customer_id = %s", (customer_id,))
         order_count = cur.fetchone()[0]
+        # Orders already moved to the archive (by R02 earlier in this run, or in
+        # an earlier run) are invoices too: their buyer's identity must be kept.
+        cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM finance_archive.orders WHERE customer_id = %s)",
+            (customer_id,),
+        )
+        has_archived_orders = cur.fetchone()[0]
 
         if order_count:
-            cur.execute("SELECT order_id FROM raw.orders WHERE customer_id = %s", (customer_id,))
+            cur.execute("SELECT DISTINCT order_id FROM raw.orders WHERE customer_id = %s", (customer_id,))
             order_ids = [row[0] for row in cur.fetchall()]
 
             for order_id in order_ids:
@@ -389,10 +416,11 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
                     cur, run_id, str(order_id), execute,
                     delete_operational=False,
                 )
-                affected_orders += orders
+                affected_orders += 1 if orders else 0
                 affected_items += items
                 affected_payments += payments
 
+        if order_count or has_archived_orders:
             if execute:
                 cur.execute(
                     """
@@ -454,12 +482,24 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
 
 def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
                                 execute: bool, rule) -> set[str]:
-    """Delete inactive raw customer data; children before the customer."""
+    """Delete inactive raw customer data; children before the customer.
+
+    Every table touched is written to the log, so the evidence shows the
+    tickets, marketing rows, payments, order lines and orders deleted with
+    their customer (not only the customer rows).
+    """
     cur.execute("SELECT DISTINCT customer_id FROM raw.customers")
 
     candidate = affected = held = bad_dates = 0
     all_hold_ids: set[str] = set()
     deleted_customer_ids: set[str] = set()
+    cascade = {
+        "raw.support_tickets": 0,
+        "raw.marketing_campaign_export": 0,
+        "raw.payments": 0,
+        "raw.order_items": 0,
+        "raw.orders": 0,
+    }
 
     for (customer_id,) in cur.fetchall():
         if customer_id is None:
@@ -482,52 +522,78 @@ def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
 
         affected += 1
         deleted_customer_ids.add(str(customer_id))
-        if execute:
-            cur.execute(
-                "SELECT order_id FROM raw.orders WHERE customer_id = %s",
-                (customer_id,),
-            )
-            order_ids = [row[0] for row in cur.fetchall()]
 
-            cur.execute(
-                "DELETE FROM raw.support_tickets WHERE customer_id = %s",
-                (customer_id,),
-            )
-            cur.execute(
-                "DELETE FROM raw.marketing_campaign_export WHERE customer_id = %s",
-                (customer_id,),
-            )
+        cur.execute(
+            "SELECT DISTINCT order_id FROM raw.orders WHERE customer_id = %s",
+            (customer_id,),
+        )
+        order_ids = [row[0] for row in cur.fetchall()]
 
+        if not execute:
+            # dry-run: count what would be deleted, change nothing
+            cur.execute("SELECT count(*) FROM raw.support_tickets WHERE customer_id = %s", (customer_id,))
+            cascade["raw.support_tickets"] += cur.fetchone()[0]
+            cur.execute("SELECT count(*) FROM raw.marketing_campaign_export WHERE customer_id = %s", (customer_id,))
+            cascade["raw.marketing_campaign_export"] += cur.fetchone()[0]
             if order_ids:
-                for order_id in order_ids:
-                    archive_order_package(
-                        cur, run_id, str(order_id), execute=True,
-                        delete_operational=False,
-                    )
+                cur.execute("SELECT count(*) FROM raw.payments WHERE order_id = ANY(%s)", (order_ids,))
+                cascade["raw.payments"] += cur.fetchone()[0]
+                cur.execute("SELECT count(*) FROM raw.order_items WHERE order_id = ANY(%s)", (order_ids,))
+                cascade["raw.order_items"] += cur.fetchone()[0]
+                cascade["raw.orders"] += len(order_ids)
+            continue
 
-                cur.execute(
-                    "DELETE FROM raw.payments WHERE order_id = ANY(%s)",
-                    (order_ids,),
-                )
-                cur.execute(
-                    "DELETE FROM raw.order_items WHERE order_id = ANY(%s)",
-                    (order_ids,),
-                )
-                cur.execute(
-                    "DELETE FROM raw.orders WHERE order_id = ANY(%s)",
-                    (order_ids,),
+        cur.execute(
+            "DELETE FROM raw.support_tickets WHERE customer_id = %s",
+            (customer_id,),
+        )
+        cascade["raw.support_tickets"] += cur.rowcount
+        cur.execute(
+            "DELETE FROM raw.marketing_campaign_export WHERE customer_id = %s",
+            (customer_id,),
+        )
+        cascade["raw.marketing_campaign_export"] += cur.rowcount
+
+        if order_ids:
+            for order_id in order_ids:
+                archive_order_package(
+                    cur, run_id, str(order_id), execute=True,
+                    delete_operational=False,
                 )
 
             cur.execute(
-                "DELETE FROM raw.customers WHERE customer_id = %s",
-                (customer_id,),
+                "DELETE FROM raw.payments WHERE order_id = ANY(%s)",
+                (order_ids,),
             )
+            cascade["raw.payments"] += cur.rowcount
+            cur.execute(
+                "DELETE FROM raw.order_items WHERE order_id = ANY(%s)",
+                (order_ids,),
+            )
+            cascade["raw.order_items"] += cur.rowcount
+            cur.execute(
+                "DELETE FROM raw.orders WHERE order_id = ANY(%s)",
+                (order_ids,),
+            )
+            cascade["raw.orders"] += len(order_ids)
+
+        cur.execute(
+            "DELETE FROM raw.customers WHERE customer_id = %s",
+            (customer_id,),
+        )
 
     log_lifecycle_action(
         cur, run_id, rule.rule_id, "raw.customers", "DELETE",
         candidate, affected, held, sorted(all_hold_ids), bad_dates,
         rule.extra.get("legal_basis"),
     )
+    # rows deleted together with their customer (orders were archived first)
+    for table_name, count in cascade.items():
+        log_lifecycle_action(
+            cur, run_id, rule.rule_id, table_name, "DELETE",
+            count, count, 0, [], 0,
+            rule.extra.get("legal_basis"),
+        )
     return deleted_customer_ids
 
 
@@ -827,7 +893,7 @@ def main(argv: list[str] | None = None) -> int:
             with conn.cursor() as cur:
                 run_id = create_run(cur, db_mode, args.as_of)
                 print(
-                    f"Run {run_id}: mode={args.mode}, as_of={args.as_of}, "
+                    f"Start: mode={args.mode}, as_of={args.as_of}, "
                     f"{len(rules)} rule(s) loaded from {args.rules}"
                 )
 
@@ -876,6 +942,7 @@ def main(argv: list[str] | None = None) -> int:
                     if not final_control(cur, run_id, args.as_of):
                         raise RuntimeError("final control check failed")
                     finish_run(cur, run_id, "success")
+                    print(f"Run {run_id}: execute finished, data changed")
                 else:
                     cur.execute(
                         """
@@ -921,6 +988,7 @@ def main(argv: list[str] | None = None) -> int:
                         """,
                         (dry_run_id,),
                     )
+                    print(f"Run {dry_run_id}: dry-run finished, no data changed")
     except RuntimeError as exc:
         conn.rollback()
         try:
