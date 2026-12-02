@@ -178,6 +178,15 @@ def add_months(value: dt.date, months: int) -> dt.date:
             day -= 1
 
 
+def add_rule_period(value: dt.date, rule) -> dt.date:
+    """Apply a validated rule period (days, months, or years)."""
+    if rule.period_unit == "days":
+        return value + dt.timedelta(days=rule.period_value)
+    if rule.period_unit == "months":
+        return add_months(value, rule.period_value)
+    return dt.date(value.year + rule.period_value, value.month, min(value.day, 28))
+
+
 def process_card_last4(cur, run_id: int, as_of: dt.date,
                        execute: bool, rule) -> None:
     """Anonymise card_last4 for payments older than 13 months."""
@@ -241,6 +250,7 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
     )
 
     candidate = affected = held = bad_dates = 0
+    affected_items = affected_payments = 0
     all_hold_ids: set[str] = set()
 
     for order_id, customer_id, order_date in cur.fetchall():
@@ -267,24 +277,13 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
             continue
 
         if execute:
-            cur.execute(
-                """
-                INSERT INTO finance_archive.orders
-                  (run_id, order_id, customer_id, order_date, status, channel,
-                   shipping_country, total_amount_eur, retain_until)
-                SELECT %s, o.order_id, o.customer_id, o.order_date, o.status, o.channel,
-                       o.shipping_country, o.total_amount_eur,
-                       make_date(extract(year FROM governance.safe_date(o.order_date))::int + 10, 12, 31)
-                  FROM raw.orders o
-                 WHERE o.order_id = %s
-                   AND NOT EXISTS (
-                       SELECT 1 FROM finance_archive.orders f
-                        WHERE f.order_id = o.order_id
-                   )
-                """,
-                (run_id, order_id),
+            orders, items, payments = archive_order_package(
+                cur, run_id, str(order_id), execute=True,
+                delete_operational=True,
             )
-            affected += cur.rowcount
+            affected += orders
+            affected_items += items
+            affected_payments += payments
         else:
             cur.execute(
                 """
@@ -297,10 +296,24 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
             )
             if not cur.fetchone()[0]:
                 affected += 1
+                cur.execute("SELECT count(*) FROM raw.order_items WHERE order_id = %s", (order_id,))
+                affected_items += cur.fetchone()[0]
+                cur.execute("SELECT count(*) FROM raw.payments WHERE order_id = %s", (order_id,))
+                affected_payments += cur.fetchone()[0]
 
     log_lifecycle_action(
         cur, run_id, rule.rule_id, rule.table, "ARCHIVE",
         candidate, affected, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+    log_lifecycle_action(
+        cur, run_id, "R04_order_items_archive", "raw.order_items", "ARCHIVE",
+        candidate, affected_items, held, sorted(all_hold_ids), bad_dates,
+        rule.extra.get("legal_basis"),
+    )
+    log_lifecycle_action(
+        cur, run_id, "R05_payments_archive", "raw.payments", "ARCHIVE",
+        candidate, affected_payments, held, sorted(all_hold_ids), bad_dates,
         rule.extra.get("legal_basis"),
     )
 
@@ -341,7 +354,7 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
     cur.execute("SELECT DISTINCT customer_id FROM raw.customers")
 
     candidate = affected_identity = held = bad_dates = 0
-    affected_orders = 0
+    affected_orders = affected_items = affected_payments = 0
     all_hold_ids: set[str] = set()
     deleted_customer_ids: set[str] = set()
 
@@ -354,7 +367,7 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
             bad_dates += 1
             continue
 
-        if add_months(last_activity, 36) >= as_of:
+        if add_rule_period(last_activity, rule) >= as_of:
             continue
 
         candidate += 1
@@ -372,37 +385,14 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
             order_ids = [row[0] for row in cur.fetchall()]
 
             for order_id in order_ids:
-                cur.execute(
-                    "SELECT EXISTS (SELECT 1 FROM finance_archive.orders WHERE order_id = %s)",
-                    (order_id,),
+                orders, items, payments = archive_order_package(
+                    cur, run_id, str(order_id), execute,
+                    delete_operational=False,
                 )
-                already_archived = cur.fetchone()[0]
+                affected_orders += orders
+                affected_items += items
+                affected_payments += payments
 
-                if already_archived:
-                    continue
-
-                affected_orders += 1
-                if execute:
-                    cur.execute(
-                        """
-                        INSERT INTO finance_archive.orders
-                          (run_id, order_id, customer_id, order_date, status, channel,
-                           shipping_country, total_amount_eur, retain_until)
-                        SELECT %s, o.order_id, o.customer_id, o.order_date, o.status, o.channel,
-                               o.shipping_country, o.total_amount_eur,
-                               make_date(extract(year FROM governance.safe_date(o.order_date))::int + 10, 12, 31)
-                        FROM raw.orders o
-                        WHERE o.order_id = %s
-                          AND governance.safe_date(o.order_date) IS NOT NULL
-                          AND NOT EXISTS (
-                              SELECT 1 FROM finance_archive.orders f
-                               WHERE f.order_id = o.order_id
-                          )
-                        """,
-                        (run_id, order_id),
-                    )
-
-            affected_identity += 1
             if execute:
                 cur.execute(
                     """
@@ -411,8 +401,16 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
                        postal_code, city, country, retain_until)
                     SELECT %s, c.customer_id, c.first_name, c.last_name, c.address,
                            c.postal_code, c.city, c.country,
-                           (SELECT max(f.retain_until) FROM finance_archive.orders f
-                             WHERE f.customer_id = c.customer_id)
+                           coalesce(
+                               (SELECT max(f.retain_until) FROM finance_archive.orders f
+                                 WHERE f.customer_id = c.customer_id),
+                               make_date(
+                                   coalesce(extract(year FROM governance.safe_date(c.signup_date))::int,
+                                            extract(year FROM current_date)::int) + 10,
+                                   12,
+                                   31
+                               )
+                           )
                     FROM (
                         SELECT DISTINCT ON (customer_id) *
                         FROM raw.customers
@@ -427,7 +425,19 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
                     """,
                     (run_id, customer_id, customer_id),
                 )
-
+                affected_identity += cur.rowcount
+            else:
+                cur.execute(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM finance_archive.invoice_customers
+                        WHERE customer_id = %s
+                    )
+                    """,
+                    (customer_id,),
+                )
+                if not cur.fetchone()[0]:
+                    affected_identity += 1
     log_lifecycle_action(
         cur, run_id, rule.rule_id,
         "finance_archive.invoice_customers", "ARCHIVE",
@@ -460,7 +470,7 @@ def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
             bad_dates += 1
             continue
 
-        if add_months(last_activity, 36) >= as_of:
+        if add_rule_period(last_activity, rule) >= as_of:
             continue
 
         candidate += 1
@@ -489,6 +499,12 @@ def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
             )
 
             if order_ids:
+                for order_id in order_ids:
+                    archive_order_package(
+                        cur, run_id, str(order_id), execute=True,
+                        delete_operational=False,
+                    )
+
                 cur.execute(
                     "DELETE FROM raw.payments WHERE order_id = ANY(%s)",
                     (order_ids,),
@@ -571,7 +587,7 @@ def process_support_ticket_delete(cur, run_id: int, as_of: dt.date,
         if created_at is None:
             bad_dates += 1
             continue
-        if add_months(created_at, 36) >= as_of:
+        if add_rule_period(created_at, rule) >= as_of:
             continue
 
         candidate += 1
@@ -606,7 +622,7 @@ def process_marketing_delete(cur, run_id: int, as_of: dt.date,
         if last_activity is None:
             bad_dates += 1
             continue
-        if add_months(last_activity, 36) >= as_of:
+        if add_rule_period(last_activity, rule) >= as_of:
             continue
 
         candidate += 1
@@ -698,6 +714,93 @@ def record_failed_run(db_mode: str, as_of: dt.date, reason: str) -> None:
                 )
     finally:
         conn.close()
+
+
+def archive_order_package(cur, run_id: int, order_id: str,
+                         execute: bool, delete_operational: bool = False) -> tuple[int, int, int]:
+    """Archive an order and linked order lines/payments, with no card_last4."""
+    affected_orders = affected_items = affected_payments = 0
+
+    cur.execute(
+        "SELECT EXISTS (SELECT 1 FROM finance_archive.orders WHERE order_id = %s)",
+        (order_id,),
+    )
+    already_archived = cur.fetchone()[0]
+
+    if execute and not already_archived:
+        cur.execute(
+            """
+            INSERT INTO finance_archive.orders
+              (run_id, order_id, customer_id, order_date, status, channel,
+               shipping_country, total_amount_eur, retain_until)
+            SELECT %s, o.order_id, o.customer_id, o.order_date, o.status, o.channel,
+                   o.shipping_country, o.total_amount_eur,
+                   make_date(extract(year FROM governance.safe_date(o.order_date))::int + 10, 12, 31)
+            FROM raw.orders o
+            WHERE o.order_id = %s
+              AND governance.safe_date(o.order_date) IS NOT NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM finance_archive.orders f WHERE f.order_id = o.order_id
+              )
+            """,
+            (run_id, order_id),
+        )
+        affected_orders += cur.rowcount
+
+    if execute:
+        cur.execute(
+            """
+            INSERT INTO finance_archive.order_items
+              (run_id, order_item_id, order_id, product_id, quantity,
+               unit_price_eur, retain_until)
+            SELECT %s, i.order_item_id, i.order_id, i.product_id, i.quantity,
+                   i.unit_price_eur, f.retain_until
+            FROM raw.order_items i
+            JOIN finance_archive.orders f ON f.order_id = i.order_id
+            WHERE i.order_id = %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM finance_archive.order_items x
+                   WHERE x.order_item_id = i.order_item_id
+              )
+            """,
+            (run_id, order_id),
+        )
+        affected_items = cur.rowcount
+
+        cur.execute(
+            """
+            INSERT INTO finance_archive.payments
+              (run_id, payment_id, order_id, payment_date, method,
+               amount, currency, status, retain_until)
+            SELECT %s, p.payment_id, p.order_id, p.payment_date, p.method,
+                   p.amount, p.currency, p.status, f.retain_until
+            FROM raw.payments p
+            JOIN finance_archive.orders f ON f.order_id = p.order_id
+            WHERE p.order_id = %s
+              AND NOT EXISTS (
+                  SELECT 1 FROM finance_archive.payments x
+                   WHERE x.payment_id = p.payment_id
+              )
+            """,
+            (run_id, order_id),
+        )
+        affected_payments = cur.rowcount
+
+    if execute and delete_operational:
+        cur.execute("DELETE FROM raw.payments WHERE order_id = %s", (order_id,))
+        cur.execute("DELETE FROM raw.order_items WHERE order_id = %s", (order_id,))
+        cur.execute("DELETE FROM raw.orders WHERE order_id = %s", (order_id,))
+        cur.execute("DELETE FROM analytics.orders WHERE order_id::text = %s", (order_id,))
+
+    if not execute:
+        cur.execute("SELECT count(*) FROM raw.order_items WHERE order_id = %s", (order_id,))
+        affected_items = cur.fetchone()[0]
+        cur.execute("SELECT count(*) FROM raw.payments WHERE order_id = %s", (order_id,))
+        affected_payments = cur.fetchone()[0]
+        if not already_archived:
+            affected_orders = 1
+
+    return affected_orders, affected_items, affected_payments
 
 
 def main(argv: list[str] | None = None) -> int:
