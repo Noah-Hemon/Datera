@@ -392,39 +392,52 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
                 affected_orders += orders
                 affected_items += items
                 affected_payments += payments
-        if execute:
-            cur.execute(
-                """
-                INSERT INTO finance_archive.invoice_customers
-                  (run_id, customer_id, first_name, last_name, billing_address,
-                   postal_code, city, country, retain_until)
-                SELECT %s, c.customer_id, c.first_name, c.last_name, c.address,
-                       c.postal_code, c.city, c.country,
-                       coalesce(
-                           (SELECT max(f.retain_until) FROM finance_archive.orders f
-                             WHERE f.customer_id = c.customer_id),
-                           make_date(
-                               coalesce(extract(year FROM governance.safe_date(c.signup_date))::int,
-                                        extract(year FROM current_date)::int) + 10,
-                               12,
-                               31
-                           )
-                       )
-                FROM (
-                    SELECT DISTINCT ON (customer_id) *
-                    FROM raw.customers
-                    WHERE customer_id = %s
-                    ORDER BY customer_id
-                ) c
-                WHERE c.customer_id = %s
-                  AND NOT EXISTS (
-                      SELECT 1 FROM finance_archive.invoice_customers f
-                       WHERE f.customer_id = c.customer_id
-                  )
-                """,
-                (run_id, customer_id, customer_id),
-            )
 
+            if execute:
+                cur.execute(
+                    """
+                    INSERT INTO finance_archive.invoice_customers
+                      (run_id, customer_id, first_name, last_name, billing_address,
+                       postal_code, city, country, retain_until)
+                    SELECT %s, c.customer_id, c.first_name, c.last_name, c.address,
+                           c.postal_code, c.city, c.country,
+                           coalesce(
+                               (SELECT max(f.retain_until) FROM finance_archive.orders f
+                                 WHERE f.customer_id = c.customer_id),
+                               make_date(
+                                   coalesce(extract(year FROM governance.safe_date(c.signup_date))::int,
+                                            extract(year FROM current_date)::int) + 10,
+                                   12,
+                                   31
+                               )
+                           )
+                    FROM (
+                        SELECT DISTINCT ON (customer_id) *
+                        FROM raw.customers
+                        WHERE customer_id = %s
+                        ORDER BY customer_id
+                    ) c
+                    WHERE c.customer_id = %s
+                      AND NOT EXISTS (
+                          SELECT 1 FROM finance_archive.invoice_customers f
+                           WHERE f.customer_id = c.customer_id
+                      )
+                    """,
+                    (run_id, customer_id, customer_id),
+                )
+                affected_identity += cur.rowcount
+            else:
+                cur.execute(
+                    """
+                    SELECT EXISTS (
+                        SELECT 1 FROM finance_archive.invoice_customers
+                        WHERE customer_id = %s
+                    )
+                    """,
+                    (customer_id,),
+                )
+                if not cur.fetchone()[0]:
+                    affected_identity += 1
     log_lifecycle_action(
         cur, run_id, rule.rule_id,
         "finance_archive.invoice_customers", "ARCHIVE",
