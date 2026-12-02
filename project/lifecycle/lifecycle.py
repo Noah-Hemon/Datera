@@ -298,7 +298,7 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
                 affected += 1
                 cur.execute("SELECT count(*) FROM raw.order_items WHERE order_id = %s", (order_id,))
                 affected_items += cur.fetchone()[0]
-                cur.execute("SELECT count(*) FROM raw/payments WHERE order_id = %s", (order_id,))
+                cur.execute("SELECT count(*) FROM raw.payments WHERE order_id = %s", (order_id,))
                 affected_payments += cur.fetchone()[0]
 
     log_lifecycle_action(
