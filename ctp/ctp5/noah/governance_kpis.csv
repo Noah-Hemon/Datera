@@ -1,0 +1,8 @@
+kpi,definition_plain_words,formula_from_snapshots,target,owner_who_acts_when_red,value_W43,value_W48,status_RAG,action_for_red
+Ownership coverage,% of models with a named owner,models_with_owner / models_total,95%,CDO,28.6%,100.0%,GREEN,
+Documentation coverage,% of columns with a description,columns_documented / columns_total,90%,Steward (Karim Benali),12.9%,87.1%,AMBER,
+PII protection,% of PII columns masked for analysts,pii_columns_masked_for_analysts / pii_columns_total,100%,DPO,0.0%,100.0%,GREEN,
+Quality test pass rate,% of quality tests that pass,quality_tests_passing / quality_tests_total,95%,Steward (Karim Benali),75.0%,86.4%,AMBER,
+Timeliness,% of gold loads finished before 06:00,gold_loads_on_time / gold_loads_total,95%,Custodian (data platform),60.0%,80.0%,RED,Find why 1 of the 5 gold loads was late in W48 and add a freshness alert on the payments file at 05:00 - Custodian - 2026-12-16
+Access review,% of open access grants reviewed in the last 90 days,access_grants_reviewed_last_90d / open_access_grants,100%,Data owners (Sara Martin / Paul Girard),14.3%,75.0%,RED,Review the 2 grants not reviewed in 90 days and revoke the ones nobody can justify - Sara Martin with the Custodian - 2026-12-11
+DSAR on time,% of data subject requests closed within 30 days,dsar_closed_within_30d / dsar_received,100%,DPO,0.0%,100.0%,GREEN,
