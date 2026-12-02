@@ -23,7 +23,7 @@ Example (values come from the retention schedule):
   starts: event                      # Owner & Lead — event | end_of_fiscal_year
   action: anonymise                  # Owner & Lead — delete | anonymise | archive
   legal_basis: "End of the chargeback window; not needed for accounting"   # Owner & Lead
-  owner: Paul Girard (Finance)       # Owner & Lead
+  owner: Antoine (Owner & Lead)      # Owner & Lead
   table: raw.payments                # Steward
   key: payment_id                    # Steward
   clock: payment_date                # Steward — a column, or last_activity (computed)
@@ -40,7 +40,7 @@ Example (values come from the retention schedule):
 | `starts` | Owner & Lead | `event` (the clock date itself) · `end_of_fiscal_year` (end of the fiscal year of the clock date) |
 | `action` | Owner & Lead | `delete` · `anonymise` · `archive` |
 | `legal_basis` | Owner & Lead | free text; copied into `lifecycle_log.legal_reason` |
-| `owner` | Owner & Lead | ShopFast data owner who answers for the rule |
+| `owner` | Owner & Lead | data owner who answers for the rule: the Owner & Lead (sole data owner) |
 | `table`, `key` | Steward | `schema.table` and its id column |
 | `clock` | Steward | a date column of the table · `last_activity` (computed per customer) · `<table>.<column>` of the parent when the table has no date (e.g. `order_items` → `raw.orders.order_date`) |
 | `customer_link` | Steward | `customer_id` (column in the table) · `via raw.orders` (through `order_id`) · `none` |
@@ -54,8 +54,8 @@ Example (values come from the retention schedule):
 | Table | Columns |
 |---|---|
 | `governance.legal_hold` | `hold_id TEXT PRIMARY KEY` (`'H-001'`), `case_reference TEXT, scope_type TEXT` (`customer` / `order`), `scope_value TEXT, reason TEXT, requested_by TEXT, approved_by_dpo TEXT NOT NULL, start_date DATE NOT NULL, review_date DATE, end_date DATE` |
-| `governance.lifecycle_run` | `run_id SERIAL PRIMARY KEY, mode TEXT` (`dry_run` / `execute`), `as_of_date DATE, policy_version TEXT, started_at TIMESTAMP, finished_at TIMESTAMP, status TEXT` (`running` / `success` / `failed`), `executed_by TEXT` |
-| `governance.lifecycle_log` | `log_id SERIAL PRIMARY KEY, run_id INT, rule_id TEXT, table_name TEXT, action TEXT` (`DELETE` / `ANONYMISE` / `ARCHIVE` / `CHECK`), `rows_candidate INT, rows_affected INT, rows_skipped_hold INT, hold_ids TEXT[], rows_skipped_bad_date INT, legal_reason TEXT, logged_at TIMESTAMP` |
+| `governance.lifecycle_run` | `run_id BIGINT IDENTITY PRIMARY KEY, mode TEXT` (`dry_run` / `execute`), `as_of_date DATE, policy_version TEXT, started_at TIMESTAMPTZ, finished_at TIMESTAMPTZ, status TEXT` (`running` / `success` / `failed`), `executed_by TEXT` |
+| `governance.lifecycle_log` | `log_id BIGINT IDENTITY PRIMARY KEY, run_id BIGINT, rule_id TEXT, table_name TEXT, action TEXT` (`DELETE` / `ANONYMISE` / `ARCHIVE` / `CHECK`), `rows_candidate INT, rows_affected INT, rows_skipped_hold INT, hold_ids TEXT[], rows_skipped_bad_date INT, legal_reason TEXT, logged_at TIMESTAMPTZ` |
 
 - **Active hold** at a given `as_of`: `start_date <= as_of AND (end_date IS NULL OR end_date > as_of)`.
 - `policy_version` = the version written at the top of the retention schedule.
@@ -75,12 +75,13 @@ Columns are those of CTP4 `erase_10423.sql` (TEXT unless typed), with `request_i
 
 ### `analytics.sales_monthly_anon` (anonymous aggregate kept after purge)
 
-`month DATE, country_code TEXT, n_orders INT, revenue_eur NUMERIC` — no `customer_id`; groups below k are merged into `country_code = 'OTHER'`.
+`month DATE, country TEXT, orders_count INT, revenue NUMERIC, customers_in_group INT` — no `customer_id`; every row has at least 5 distinct customers (`customers_in_group >= 5`); smaller groups are merged into `country = 'autre'` (or into the month's largest country), and dropped if still below 5.
 
 ## (d) Job interface (agreed before the code exists)
 
-- **Function called by the tests:** `run_lifecycle(conn, mode, as_of, rules_path) -> run_id`. The command line only calls it:
+- **How the tests call the job:** through the command line, with `PGDATABASE=shopfast_test`:
   `python project/lifecycle/lifecycle.py --mode dry-run|execute --as-of YYYY-MM-DD [--rules config/retention_rules.yml]`
+  The new run is the last row of `governance.lifecycle_run`.
 - **Database connection:** environment variables `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`; defaults `localhost`, `5432`, `shopfast_admin`, `shopfast_admin`, `shopfast`. Tests use `PGDATABASE=shopfast_test`.
 - **Expiry rule (strict):** a row is expired if `clock + period < as_of`. A row exactly at `clock + period = as_of` is **not** expired.
 - **Dates:** today = `2026-12-01`, demo clock = `2029-12-01`.

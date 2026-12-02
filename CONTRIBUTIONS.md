@@ -2,6 +2,15 @@
 
 ## Antoine - Owner & Lead
 
+Role: Owner & Lead (scope, policy, RACI, planning) and data owner of every retention category.
+Deliverables:
+- `project/CONTRACT.md`: team contract (names of the 7 categories, format of `retention_rules.yml`, `governance` / `finance_archive` / aggregate tables, job interface, how the job reads the ShopFast data), realigned with the code at the end.
+- `project/policy/retention_schedule.md`: retention schedule (period, clock start, legal basis, action per category), shared rules, and an "expected outcome" annex for today / +2 years / +3 years that the tests were written from.
+- `project/config/retention_rules.yml`: rule_id, category, period, starts, action, legal_basis and owner fields of the 7 rules R01 to R07.
+- `project/policy/legal_hold_procedure.md` and `project/policy/raci.md`: legal hold rule (valid reasons, DPO as sole approver, scope, review every 6 months) and RACI with exactly one A per row.
+- `project/README.md`: roles, setup from a fresh laptop, how to run the demo.
+- `project/demo.py`: 6-step live demo (tests, backlog, legal hold, dry-run and execute at +3 years, evidence report)
+
 ## Noah - Steward
 
 Rôle : Steward (relier les tables et colonnes aux catégories de conservation, documentation).
