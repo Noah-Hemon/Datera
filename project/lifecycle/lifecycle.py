@@ -178,6 +178,15 @@ def add_months(value: dt.date, months: int) -> dt.date:
             day -= 1
 
 
+def add_rule_period(value: dt.date, rule) -> dt.date:
+    """Apply a validated rule period (days, months, or years)."""
+    if rule.period_unit == "days":
+        return value + dt.timedelta(days=rule.period_value)
+    if rule.period_unit == "months":
+        return add_months(value, rule.period_value)
+    return dt.date(value.year + rule.period_value, value.month, min(value.day, 28))
+
+
 def process_card_last4(cur, run_id: int, as_of: dt.date,
                        execute: bool, rule) -> None:
     """Anonymise card_last4 for payments older than 13 months."""
@@ -289,7 +298,7 @@ def process_orders_archive(cur, run_id: int, as_of: dt.date,
                 affected += 1
                 cur.execute("SELECT count(*) FROM raw.order_items WHERE order_id = %s", (order_id,))
                 affected_items += cur.fetchone()[0]
-                cur.execute("SELECT count(*) FROM raw.payments WHERE order_id = %s", (order_id,))
+                cur.execute("SELECT count(*) FROM raw/payments WHERE order_id = %s", (order_id,))
                 affected_payments += cur.fetchone()[0]
 
     log_lifecycle_action(
@@ -345,7 +354,7 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
     cur.execute("SELECT DISTINCT customer_id FROM raw.customers")
 
     candidate = affected_identity = held = bad_dates = 0
-    affected_orders = 0
+    affected_orders = affected_items = affected_payments = 0
     all_hold_ids: set[str] = set()
     deleted_customer_ids: set[str] = set()
 
@@ -358,7 +367,7 @@ def process_customer_predelete_archive(cur, run_id: int, as_of: dt.date,
             bad_dates += 1
             continue
 
-        if add_months(last_activity, 36) >= as_of:
+        if add_rule_period(last_activity, rule) >= as_of:
             continue
 
         candidate += 1
@@ -448,7 +457,7 @@ def process_customer_raw_delete(cur, run_id: int, as_of: dt.date,
             bad_dates += 1
             continue
 
-        if add_months(last_activity, 36) >= as_of:
+        if add_rule_period(last_activity, rule) >= as_of:
             continue
 
         candidate += 1
@@ -565,7 +574,7 @@ def process_support_ticket_delete(cur, run_id: int, as_of: dt.date,
         if created_at is None:
             bad_dates += 1
             continue
-        if add_months(created_at, 36) >= as_of:
+        if add_rule_period(created_at, rule) >= as_of:
             continue
 
         candidate += 1
@@ -600,7 +609,7 @@ def process_marketing_delete(cur, run_id: int, as_of: dt.date,
         if last_activity is None:
             bad_dates += 1
             continue
-        if add_months(last_activity, 36) >= as_of:
+        if add_rule_period(last_activity, rule) >= as_of:
             continue
 
         candidate += 1
