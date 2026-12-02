@@ -38,7 +38,8 @@ def test_dry_run_is_logged(db, job):
     # the log says what WOULD happen: customers would be deleted at +3 years
     cur.execute(
         "SELECT rows_affected FROM governance.lifecycle_log "
-        "WHERE run_id = %s AND rule_id = 'R01_customer_inactive'",
+        "WHERE run_id = %s AND rule_id = 'R01_customer_inactive' "
+        "AND table_name = 'raw.customers'",
         (run_id,),
     )
     row = cur.fetchone()

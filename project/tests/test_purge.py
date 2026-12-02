@@ -30,7 +30,10 @@ def test_inactive_customer_kept_at_2_years_deleted_at_3_years(db, job):
 def test_deleted_customer_keeps_its_invoices(db, job):
     # customer 2 is deleted at +3 years; its 2026 order is archived early
     job("execute", "2029-12-01")
-    assert "2" in ids(db, "SELECT customer_id FROM finance_archive.invoice_customers")
+    identities = ids(db, "SELECT customer_id FROM finance_archive.invoice_customers")
+    assert "2" in identities
+    # customers 1 and 8 never ordered: no invoice, so their name and address are not kept
+    assert not {"1", "8"} & identities
     assert "10" in ids(db, "SELECT order_id FROM finance_archive.orders")
     assert "10" not in ids(db, "SELECT order_id FROM raw.orders")
     assert "100" in ids(db, "SELECT payment_id FROM finance_archive.payments")
@@ -42,6 +45,14 @@ def test_deleted_customer_keeps_its_invoices(db, job):
         "WHERE table_schema = 'finance_archive'",
     )
     assert not {"card_last4", "email", "phone", "birth_date"} & archive_columns
+
+    # the evidence log counts the archived identities
+    cur = db.cursor()
+    cur.execute(
+        "SELECT rows_affected FROM governance.lifecycle_log "
+        "WHERE table_name = 'finance_archive.invoice_customers'"
+    )
+    assert cur.fetchone()[0] >= 1
 
 
 def test_2025_order_archived_by_the_order_rule(db, job):
