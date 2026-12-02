@@ -32,6 +32,7 @@ def test_deleted_customer_keeps_its_invoices(db, job):
     job("execute", "2029-12-01")
     identities = ids(db, "SELECT customer_id FROM finance_archive.invoice_customers")
     assert "2" in identities
+    assert {"7", "13"} <= identities   # only 2025 orders, archived earlier in the run
     # customers 1 and 8 never ordered: no invoice, so their name and address are not kept
     assert not {"1", "8"} & identities
     assert "10" in ids(db, "SELECT order_id FROM finance_archive.orders")
