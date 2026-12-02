@@ -18,7 +18,7 @@ The lifecycle job starts each retention countdown from a date column. All `raw` 
 
 ## Ambiguous dates
 
-103 signup dates have day and month both ≤ 12 (66 with `/`, 37 with `-`), e.g. `04/08/2025`.
+103 signup dates have a day and a month that are both 12 or less (66 with `/`, 37 with `-`), like `04/08/2025`.
 
 For the other ones we can tell the order, and they all follow the same convention: with `/` the day comes first (93 cases, no exception), with `-` the month comes first (48 cases, no exception). So we read the ambiguous ones the same way. With this rule every signup date parses to a valid date.
 
