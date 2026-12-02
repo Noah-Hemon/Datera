@@ -374,6 +374,12 @@ def test_qr3_job_reports_unreadable_dates(qconn):
     """Cohérence : une table avec dates illisibles doit les signaler dans le log."""
     rules = own_date_rules()
     with conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO raw.orders (order_id, customer_id, order_date, total_amount_eur) "
+            "VALUES ('BAD1', '3', '', '10.00')"
+        )
+    conn.commit()
+    with conn.cursor() as cur:
         bad_by_rule = {}
         for r in rules:
             t, col = ident(r["table"]), ident(r["clock"])
@@ -383,8 +389,7 @@ def test_qr3_job_reports_unreadable_dates(qconn):
             )
             bad_by_rule[r["rule_id"]] = cur.fetchone()[0]
     conn.commit()
-    if not any(bad_by_rule.values()):
-        pytest.skip("aucune date illisible dans les données de test")
+    assert any(bad_by_rule.values()), "the order with an empty date was not inserted"
 
     run_id = run_lifecycle(conn, "dry-run", AS_OF, str(RULES_PATH))
     conn.commit()
