@@ -1,0 +1,3 @@
+An export is not safe to leave ShopFast merely because direct identifiers are removed or a customer ID is hashed: pseudonymised data remains personal data when it can be linked back.
+Release only after the recipient, purpose, and auxiliary-data risk are assessed; generalise quasi-identifiers and suppress groups below the chosen k threshold (at least 5 here, preferably 10 for publication).
+Validate that the result has no identifiers or recoverable mapping, assess composition/linkage risks, and document approval; k-anonymity alone does not guarantee anonymity.

@@ -1,0 +1,3 @@
+Manually checked 20 PERSON findings: 17 were person names and 3 were address/location spans mislabeled as PERSON; all 20 contained PII (PII-detection precision 20/20, PERSON-type precision 17/20).
+Manually checked 20 DATE_TIME findings: 20/20 were dates of birth in agent_notes and therefore PII.
+DATE_TIME is excluded from messages to avoid order-reference false positives; a human must still review redactions because automated detection can miss address details.

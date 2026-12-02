@@ -1,0 +1,17 @@
+table,column,personal_data_Y_N,category,classification,why,who_may_see_it_in_clear,masking_rule_for_others
+customers,customer_id,Y,identifier,confidential,Stable key links the person to orders and other records,Support for case handling; data custodians,Replace with a keyed pseudonym; analyst view retains the required ID but it remains personal data
+customers,first_name,Y,identifier,confidential,Direct identifier,Support; marketing only for consented audience,Initial only
+customers,last_name,Y,identifier,confidential,Direct identifier,Support for case handling,Suppress
+customers,email,Y,contact,confidential,Direct identifier and account contact,Support; marketing only while consent is valid,Show first character and domain only e.g. c***@orange.fr
+customers,phone,Y,contact,confidential,Direct identifier and contact channel,Support for case handling,Suppress
+customers,birth_date,Y,demographic,restricted,Quasi-identifier that can identify someone when combined with location,Support only when identity verification requires it,Generalise to birth decade
+customers,address,Y,contact,confidential,Precise home address,Support or fulfilment only when needed,Suppress
+customers,city,Y,demographic,confidential,Location quasi-identifier,Support and fulfilment; analysts at country level only,Generalise to country
+customers,postal_code,Y,demographic,confidential,Location quasi-identifier that becomes identifying with birth date,Support and fulfilment only,Generalise to department or country
+customers,country,Y,demographic,internal,Coarse location but still linked to an identifiable customer,Internal roles with a business need,Retain country only; suppress for public data where needed
+customers,marketing_consent,Y,demographic,internal,Records an identifiable person's choice and must evidence consent,Marketing and DPO,Expose only an eligible/not-eligible flag to authorised campaign processes
+customers,loyalty_tier,Y,demographic,internal,Customer profile attribute that can contribute to re-identification,Support and consented marketing; analysts only through approved view,Suppress or combine into broader groups
+payments,card_last4,Y,financial,confidential,Payment fragment linked to an order and customer,Finance and payment operations only,Suppress; do not expose in analytics
+payments,amount,Y,financial,confidential,Purchase amount is personal when linked to an order/customer,Finance and authorised accounting roles,Aggregate or bucket for analytics
+support_tickets,message,Y,free text,restricted,Unstructured text can contain identifiers and sensitive details,Assigned support agents only,Detect and redact PII before reuse; remove the ticket when no longer needed
+support_tickets,agent_notes,Y,free text,restricted,Unstructured notes can contain identity and verification data,Assigned support agents only,Detect and redact PII before reuse; remove the ticket when no longer needed
