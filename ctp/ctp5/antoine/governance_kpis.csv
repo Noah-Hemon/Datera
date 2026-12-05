@@ -1,0 +1,8 @@
+kpi,definition_plain_words,formula_from_snapshots,target,owner_who_acts_when_red,value_W43,value_W48,status_RAG,trend_W43_to_W48,action_if_red,action_owner,action_due_date
+Ownership coverage,% of gold models with a named owner,models_with_owner / models_total,95%,CDO,28.6%,100.0%,GREEN,28.6 -> 42.9 -> 71.4 -> 85.7 -> 100 -> 100,,,
+Documentation coverage,% of columns of the gold models that have a description in the catalog,columns_documented / columns_total,90%,Data stewards lead,12.9%,87.1%,AMBER,12.9 -> 25.8 -> 48.4 -> 67.7 -> 80.6 -> 87.1,,,
+PII protection,% of PII columns that are masked for the analyst role,pii_columns_masked_for_analysts / pii_columns_total,100%,DPO,0.0%,100.0%,GREEN,0 -> 22.2 -> 44.4 -> 66.7 -> 88.9 -> 100,,,
+Quality test pass rate,% of data quality tests (GX + contract checks) that pass,quality_tests_passing / quality_tests_total,95%,Head of Data Engineering,75.0%,86.4%,AMBER,75 -> 66.7 -> 66.7 -> 75 -> 85 -> 86.4,,,
+Timeliness,% of gold loads delivered before the SLA (06:00 Europe/Paris),gold_loads_on_time / gold_loads_total,95%,Head of Data Platform,60.0%,80.0%,RED,60 -> 80 -> 80 -> 100 -> 100 -> 80,Add an alert at 05:30 when the payments load has not started and a retry; post-mortem of the W48 late load,Head of Data Platform,2026-12-18
+Access review,% of open access grants reviewed in the last 90 days,access_grants_reviewed_last_90d / open_access_grants,100%,CISO,14.3%,75.0%,RED,14.3 -> 35.7 -> 66.7 -> 90 -> 100 -> 75,Run the quarterly access review on the 2 unreviewed grants; revoke grants not re-approved by their owner,CISO,2026-12-12
+DSAR on time,% of data subject access requests closed within 30 days (GDPR art. 12),dsar_closed_within_30d / dsar_received,100%,DPO,0.0%,100.0%,GREEN,0 -> - -> 50 -> 100 -> - -> 100,,,

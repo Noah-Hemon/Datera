@@ -1,0 +1,125 @@
+apiVersion: v3.2.0
+kind: DataContract
+id: shopfast-payments
+name: ShopFast payments
+version: 1.0.0
+status: active
+domain: finance
+dataProduct: payments
+
+description:
+  purpose: One row per payment event (captured or refunded) sent daily by the payment team to the data platform.
+  usage: Revenue reporting (Finance monthly report, Sales dashboard), refunds analysis.
+  limitations: Amounts are in EUROS with 2 decimals. Changing the unit, the type or the name of a field is a BREAKING change (major version).
+
+team:
+  name: payments-team
+  description: Producer. Consumers are the data team (fct_orders) and Finance.
+  members:
+    - username: paul.girard
+      role: owner
+    - username: karim.benali
+      role: steward
+
+schema:
+  - name: payments
+    physicalName: payments
+    logicalType: object
+    description: Payments exported by the payment provider integration.
+    properties:
+      - name: payment_id
+        logicalType: integer
+        required: true
+        unique: true
+        primaryKey: true
+        description: Identifier of the payment event.
+      - name: order_id
+        logicalType: integer
+        required: true
+        description: Order paid or refunded.
+      - name: payment_date
+        logicalType: date
+        required: true
+        description: Date the money moved (YYYY-MM-DD).
+
+      # TODO 1 + TODO 2: the missing fields, with allowed values
+      - name: method
+        logicalType: string
+        required: true
+        description: Payment method. One of card, paypal, apple_pay, bank_transfer.
+        quality:
+          - metric: invalidValues
+            description: Only the 4 methods consumers know about (a new one, e.g. klarna, must be discussed first).
+            arguments:
+              validValues: ['card', 'paypal', 'apple_pay', 'bank_transfer']
+            mustBe: 0
+      - name: amount
+        logicalType: number
+        required: true
+        description: >-
+          Amount of the payment in EUROS with 2 decimals (e.g. 217.38) - NOT cents.
+          Always positive; a refund is a row with status = refunded, not a negative amount.
+        quality:
+          # TODO 3: two SQL rules that catch the cents incident
+          - type: sql
+            name: amount_max_per_payment
+            description: >-
+              Every payment is between 0 (excluded) and 2,000 EUR. Historical max is about 1,400 EUR;
+              a batch in cents is 100x too big and breaks this rule.
+            query: SELECT COUNT(*) FROM payments WHERE amount > 2000 OR amount <= 0
+            mustBe: 0
+          - type: sql
+            name: amount_average_in_range
+            description: >-
+              The average payment of a delivery stays in the historical range (history ~236 EUR).
+              Catches a unit change even if a few individual values look plausible.
+            query: SELECT AVG(amount) FROM payments
+            mustBeBetween: [50, 500]
+      - name: currency
+        logicalType: string
+        required: true
+        description: ISO 4217 currency code of the amount. Only EUR today.
+        quality:
+          - metric: invalidValues
+            arguments:
+              validValues: ['EUR']
+            mustBe: 0
+      - name: card_last4
+        logicalType: string
+        required: false
+        description: Last 4 digits of the card. Empty for paypal and bank_transfer. Personal data - masked for analysts (CTP 4).
+        classification: confidential
+        tags: ['pii']
+      - name: status
+        logicalType: string
+        required: true
+        description: Payment status. captured (money received) or refunded (money sent back to the customer).
+        quality:
+          - metric: invalidValues
+            arguments:
+              validValues: ['captured', 'refunded']
+            mustBe: 0
+    quality:
+      - metric: rowCount
+        mustBeGreaterThan: 100
+
+slaProperties:
+  - property: frequency
+    value: 1
+    unit: d
+    description: Delivered once a day before 06:00 Europe/Paris.
+  - property: latency
+    value: 24
+    unit: h
+
+# Paths are relative to the folder the command is run from.
+# Run the commands from ctp/ctp5/antoine/ (see README_CTP5.md).
+servers:
+  - server: history
+    type: local
+    path: ../../../shopfast-kit/data/payments.csv
+    format: csv
+  - server: batch_2
+    type: local
+    path: payments_batch_2.csv
+    format: csv
